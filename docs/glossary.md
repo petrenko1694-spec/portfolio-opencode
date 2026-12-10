@@ -4,32 +4,26 @@
 
 | Term | Meaning in this app | Not to be confused with | In code (table / type name) |
 | --- | --- | --- | --- |
-| **WordPattern** | A word saved to the user's personal study deck along with its optional clue note and category tag. | **DictionaryWord** (a read-only word from the built-in lookup file) | `word_patterns` table / `WordPattern` type |
-| --- | --- | --- | --- |
-| **SolveAttempt** | A recorded result from one drill question, storing whether the answer was right and how fast it was solved. | **Drill Session** (the temporary 5-word UI round) | `solve_attempts` table / `SolveAttempt` type |
-| --- | --- | --- | --- |
+| **WordPattern** | A word saved to the Player's personal study deck along with its optional Clue Note and optional Tag. | **DictionaryWord** (a read-only word from the built-in lookup file) | `word_patterns` table / `WordPattern` type |
+| **SolveAttempt** | A recorded result from one drill question, storing whether the answer was right, how fast it was solved, the Drill Mode and Drill Prompt that were shown, and a client `attemptId`. | **Drill Session** (the temporary 5-question UI round) | `solve_attempts` table / `SolveAttempt` type |
+| **Attempt ID** | A client-generated idempotency key sent with a SolveAttempt; a repeated key returns the existing attempt instead of creating a second one. | **SolveAttempt.id** (the server-generated primary key) | `solve_attempts.attempt_id` / `SolveAttempt.attemptId` |
 | **Player (Single User)** | The sole person using the app in one local workspace without login or permission tiers. | **Solver (View)** (the word-lookup screen) | None (no `users` or `roles` table) |
-| --- | --- | --- | --- |
-| **DictionaryWord** | A read-only English word loaded into Express memory from a static file for fast pattern searches. | **WordPattern** (a word saved to the database) | `dictionaryWords` (`string[]` in memory) |
-| --- | --- | --- | --- |
-| **Solver (View)** | The search screen where the player enters a mask or anagram letters to find matching dictionary words. | **Player** (the user role) or **Practice Drill** (the quiz screen) | `<SolverPage />` / `GET /api/search` |
-| --- | --- | --- | --- |
+| **DictionaryWord** | A read-only English word from the bundled ENABLE list (2–15 letters) loaded into Express memory for fast pattern searches. | **WordPattern** (a word saved to the database) | `dictionaryWords` (`string[]` in memory) |
+| **Solver (View)** | The search screen where the Player enters a Mask or a Letter Pool and activates **Search** to find matching DictionaryWords. | **Player** (the user role) or **Practice Drill** (the quiz screen) | `<SolverPage />` / `GET /api/search` |
+| **Deck (View)** | The screen listing saved WordPatterns with their Clue Notes, Tag, and derived length, where the Player can delete a WordPattern. | **Solver (View)** (the search screen) or **Starter Pack** (the initial seed source) | `<DeckPage />` / `GET /api/patterns` |
 | **Mask** | A fixed-length positional pattern using known letters and wildcards (such as `_ A _ _ T`) to match words by letter placement. | **Letter Pool** (an unordered set of letters to rearrange) | `mask` query param (`string`) |
-| --- | --- | --- | --- |
 | **Letter Pool (Anagram)** | An unordered set of available letters (such as `A E P L T`) used to find valid words formed from those letters. | **Mask** (a position-locked pattern) | `letters` query param (`string`) |
-| --- | --- | --- | --- |
-| **Clue Note** | A short personal hint or definition written by the player when saving a `WordPattern` to their deck. | **Drill Prompt** (the masked or scrambled challenge shown during a quiz) | `word_patterns.clue_note` (`string | null`) |
-| --- | --- | --- | --- |
-| **Drill Prompt** | The scrambled letters or masked pattern shown to the player during a practice question to test recall. | **Clue Note** (the saved personal hint) | `DrillQuestion.prompt` (`string`) |
-| --- | --- | --- | --- |
-| **Drill Session** | A temporary batch of 5 practice questions held in React state for one round of play. | **SolveAttempt** (a single persisted answer in the database) | `drillQueue` (`DrillQuestion[]` in state) |
-| --- | --- | --- | --- |
-| **Tag** | A user-assigned label (such as `crosswordese` or `vowel-heavy`) used to group words and filter stats. | **Box Level** (the automated post-MVP review tier) | `word_patterns.tag` (`string`) |
-| --- | --- | --- | --- |
+| **Clue Note** | A short personal hint or definition written by the Player when saving a WordPattern to their deck. | **Drill Prompt** (the masked or scrambled challenge shown during a quiz) | `word_patterns.clue_note` (`string or null`) |
+| **Tag** | A single optional user-assigned label (such as `crosswordese` or `vowel-heavy`) attached to a WordPattern and used to group words and stats. A WordPattern has zero or one Tag. | **Box Level** (the automated post-MVP review tier) | `word_patterns.tag` (`string or null`) |
+| **Drill Mode** | The presentation of a Drill Prompt: `mask` for a position-locked pattern or `anagram` for scrambled letters. | **Mask** and **Letter Pool** (the two Solver (View) input fields) | `SolveAttempt.mode` (`"mask"` or `"anagram"`) |
+| **Drill Prompt** | The spaced uppercase letters and `_` shown to the Player during a practice question to test recall; 1–60 characters. | **Clue Note** (the saved personal hint) | `SolveAttempt.prompt` (`string`) / `DrillQuestion.prompt` |
+| **Drill Session** | A temporary batch of exactly 5 random practice questions held in React state for one round of play, drawn from saved WordPatterns with an injected RNG and topped up from the Starter Pack when needed. | **SolveAttempt** (a single persisted answer in the database) | `drillQueue` (`DrillQuestion[]` in state) |
+| **Practice Drill** | The quiz screen where the Player answers 5 Drill Prompts from saved WordPatterns, using Mask or anagram Drill Mode. | **Solver (View)** (the word-lookup screen) or **Drill Session** (one 5-question round) | `<PracticeDrillPage />` |
+| **Stats (View)** | The screen with accuracy and average solve time charts by word length and Tag, plus the Most-Missed Words list. | **Deck (View)** (the saved-word list) | `<StatsPage />` / `GET /api/stats` |
+| **Accuracy** | In Stats (View), solved SolveAttempts divided by all SolveAttempts in a group. | **Average Solve Time** (speed, not correctness) | `StatsGroup.accuracy` (`number`, 0–1) |
+| **Average Solve Time** | The mean `solveTimeMs` of solved SolveAttempts in a Stats (View) group; null when the group has no solved attempts. | **Accuracy** (correctness, not speed) | `StatsGroup.averageSolveTimeMs` (`number or null`) |
+| **Most-Missed Word** | A saved WordPattern ranked by its number of unsolved SolveAttempts; Stats (View) shows the top 10. | **Accuracy** (a group rate, not a word ranking) | `mostMissed` (`Stats` field) |
+| **Starter Pack** | The `data/seed.json` list of 15–20 sample WordPatterns seeded once on a fresh database. It is the same file that seeds the app, and it is also the source for topping up a short Drill Session; top-up re-adds chosen words to the deck. | **Due Queue** (post-MVP scheduled words ready for daily review) | `data/seed.json` / `starterPack` (`WordPattern[]`) |
+| **Drill Top-Up** | The `POST /api/drill/top-up` call that inserts missing Starter Pack words, in file order, until the deck has five words or the pack runs out; it returns only the inserted WordPatterns. | **Starter Pack** (the source list, not the insert) | `POST /api/drill/top-up` / `added` (`WordPattern[]`) |
 | **Box Level** | A post-MVP spaced-repetition tier (1–5) that sets how many days to wait before reviewing a word again. | **Tag** (a manual category label) | `word_patterns.box_level` (`number`, post-MVP) |
-| --- | --- | --- | --- |
-| **Starter Pack** | The initial 15–20 sample `WordPattern` rows seeded into the database on first startup so the app works immediately. | **Due Queue** (post-MVP scheduled words ready for daily review) | `seedPatterns` (`seed.js` / `seed.ts`) |
-| --- | --- | --- | --- |
-| **Due Queue** | A post-MVP filtered list of saved `WordPattern` items whose `next_review_at` timestamp has passed. | **Starter Pack** (initial seed data) | `GET /api/drill/due` (post-MVP) |
-| --- | --- | --- | --- |
-| **Practice Drill** | The quiz screen where the player guesses words from their saved `WordPattern` deck using masked or scrambled prompts. | **Solver (View)** (the word-lookup screen) or **Drill Session** (one 5-question round) | `<PracticeDrillPage />` |
+| **Due Queue** | A post-MVP filtered list of saved WordPattern items whose `next_review_at` timestamp has passed. | **Starter Pack** (initial seed data) | `GET /api/drill/due` (post-MVP) |

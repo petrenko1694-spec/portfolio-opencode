@@ -6,181 +6,188 @@
       {
         "word": "SLATE",
         "clueNote": "Common 5-letter opener and anagram hub",
-        "tags": ["anagram-family", "5-letter"],
-        "relatedWords": ["STALE", "LEAST", "STEAL", "TALES"],
+        "tag": "anagram-family",
         "attempts": [
           {
+            "attemptId": "att-slate-1",
             "mode": "anagram",
             "prompt": "E T A L S",
             "solved": true,
             "solveTimeMs": 2150,
-            "playedAt": "2026-12-01T19:10:00Z"
+            "createdAt": "2026-12-01T19:10:00Z"
           },
           {
+            "attemptId": "att-slate-2",
             "mode": "mask",
             "prompt": "S _ A _ E",
             "solved": true,
             "solveTimeMs": 1800,
-            "playedAt": "2026-12-03T18:05:00Z"
+            "createdAt": "2026-12-03T18:05:00Z"
           }
         ]
       },
       {
         "word": "STALE",
         "clueNote": "No longer fresh; shares letters with SLATE",
-        "tags": ["anagram-family", "5-letter"],
-        "relatedWords": ["SLATE", "LEAST"],
+        "tag": "anagram-family",
         "attempts": [
           {
+            "attemptId": "att-stale-1",
             "mode": "anagram",
             "prompt": "L A E T S",
             "solved": true,
             "solveTimeMs": 2900,
-            "playedAt": "2026-12-01T19:12:00Z"
+            "createdAt": "2026-12-01T19:12:00Z"
           }
         ]
       },
       {
         "word": "LEAST",
         "clueNote": "Smallest amount",
-        "tags": ["anagram-family", "5-letter"],
-        "relatedWords": ["SLATE", "STALE"],
+        "tag": "anagram-family",
         "attempts": [
           {
+            "attemptId": "att-least-1",
             "mode": "mask",
             "prompt": "_ E A _ T",
             "solved": false,
             "solveTimeMs": 6400,
-            "playedAt": "2026-12-02T20:15:00Z"
+            "createdAt": "2026-12-02T20:15:00Z"
           }
         ]
       },
       {
         "word": "STEAL",
         "clueNote": "Take without permission",
-        "tags": ["anagram-family", "5-letter"],
-        "relatedWords": ["SLATE"],
+        "tag": "anagram-family",
         "attempts": [
           {
+            "attemptId": "att-steal-1",
             "mode": "anagram",
             "prompt": "A E L S T",
             "solved": true,
             "solveTimeMs": 2400,
-            "playedAt": "2026-12-02T20:17:00Z"
+            "createdAt": "2026-12-02T20:17:00Z"
           }
         ]
       },
       {
         "word": "TALES",
         "clueNote": "Stories or narratives",
-        "tags": ["anagram-family", "5-letter"],
-        "relatedWords": ["SLATE"],
+        "tag": "anagram-family",
         "attempts": []
       },
       {
         "word": "ADIEU",
         "clueNote": "French farewell; popular 4-vowel starter",
-        "tags": ["vowel-heavy", "5-letter"],
-        "relatedWords": ["AUDIO"],
+        "tag": "vowel-heavy",
         "attempts": [
           {
+            "attemptId": "att-adieu-1",
             "mode": "anagram",
             "prompt": "U I E A D",
             "solved": true,
             "solveTimeMs": 1950,
-            "playedAt": "2026-12-01T19:20:00Z"
+            "createdAt": "2026-12-01T19:20:00Z"
           },
           {
+            "attemptId": "att-adieu-2",
             "mode": "mask",
             "prompt": "A _ I _ U",
             "solved": true,
             "solveTimeMs": 1500,
-            "playedAt": "2026-12-04T21:00:00Z"
+            "createdAt": "2026-12-04T21:00:00Z"
           }
         ]
       },
       {
         "word": "AUDIO",
         "clueNote": "Sound signal",
-        "tags": ["vowel-heavy", "5-letter"],
-        "relatedWords": ["ADIEU"],
+        "tag": "vowel-heavy",
         "attempts": [
           {
+            "attemptId": "att-audio-1",
             "mode": "mask",
             "prompt": "_ U D _ O",
             "solved": true,
             "solveTimeMs": 2100,
-            "playedAt": "2026-12-04T21:02:00Z"
+            "createdAt": "2026-12-04T21:02:00Z"
           }
         ]
       },
       {
         "word": "OREO",
         "clueNote": "Classic 4-letter crossword cookie",
-        "tags": ["crosswordese", "4-letter"],
-        "relatedWords": [],
+        "tag": "crosswordese",
         "attempts": [
           {
+            "attemptId": "att-oreo-1",
             "mode": "mask",
             "prompt": "O _ E _",
             "solved": true,
             "solveTimeMs": 1300,
-            "playedAt": "2026-12-05T19:40:00Z"
+            "createdAt": "2026-12-05T19:40:00Z"
           },
           {
+            "attemptId": "att-oreo-2",
             "mode": "anagram",
             "prompt": "E O R O",
             "solved": true,
             "solveTimeMs": 1650,
-            "playedAt": "2026-12-06T18:10:00Z"
+            "createdAt": "2026-12-06T18:10:00Z"
           }
         ]
       },
       {
         "word": "EERIE",
-        "clueNote": "",
-        "tags": ["vowel-heavy", "5-letter"],
-        "relatedWords": [],
+        "clueNote": null,
+        "tag": "vowel-heavy",
         "attempts": [
           {
+            "attemptId": "att-eerie-1",
             "mode": "anagram",
             "prompt": "E R E I E",
             "solved": false,
             "solveTimeMs": 5800,
-            "playedAt": "2026-12-05T19:45:00Z"
+            "createdAt": "2026-12-05T19:45:00Z"
           }
         ]
       },
       {
         "word": "CRWTH",
         "clueNote": "Welsh bowed lyre; classic vowel-less crosswordese",
-        "tags": ["crosswordese", "no-vowels"],
-        "relatedWords": [],
+        "tag": "crosswordese",
         "attempts": []
       },
       {
         "word": "XYLYL",
         "clueNote": null,
-        "tags": [],
-        "relatedWords": [],
+        "tag": null,
         "attempts": []
       },
       {
-        "word": "SUPERCALIFRAGILISTICEXPIALIDOCIOUS",
-        "clueNote": "Extraordinarily good; stress test for long word layout and wrapping",
-        "tags": [
-          "extremely-long-category-tag-for-whimsical-polysyllabic-showtune-and-spelling-bee-words"
-        ],
-        "relatedWords": [],
-        "attempts": [
-          {
-            "mode": "mask",
-            "prompt": "S U P E R _ A L I F R A G I L I S T I C E X P I A L I D O C I O U S",
-            "solved": true,
-            "solveTimeMs": 4200,
-            "playedAt": "2026-12-07T19:50:00Z"
-          }
-        ]
+        "word": "AERIE",
+        "clueNote": "Eagle's nest",
+        "tag": "vowel-heavy",
+        "attempts": []
+      },
+      {
+        "word": "ADIT",
+        "clueNote": "Mine entrance",
+        "tag": "crosswordese",
+        "attempts": []
+      },
+      {
+        "word": "ERNE",
+        "clueNote": "Sea eagle",
+        "tag": "crosswordese",
+        "attempts": []
+      },
+      {
+        "word": "OUNCE",
+        "clueNote": "Unit of weight; 16 ounces make a pound",
+        "tag": "crosswordese",
+        "attempts": []
       }
     ]
   }
