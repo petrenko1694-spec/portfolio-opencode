@@ -14,11 +14,14 @@
   "scripts": {
     "dev": "concurrently --names api,web --prefix-colors blue,magenta --kill-others-on-fail \"npm run dev -w apps/api\" \"npm run dev -w apps/web\"",
     "build": "npm run build --workspaces",
+    "db:reset": "node --env-file-if-exists=.env apps/api/src/scripts/reset.ts",
+    "db:seed": "node --env-file-if-exists=.env apps/api/src/scripts/seed.ts",
     "start": "npm run start -w apps/api",
     "lint": "npm run lint --workspaces",
     "typecheck": "npm run typecheck --workspaces && tsc -p e2e",
     "test": "npm run test --workspaces",
-    "test:e2e": "playwright test",
+    "test:db": "node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run --config apps/api/vitest.db.config.ts",
+    "test:e2e": "npm run db:reset && node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test",
     "test:e2e:install": "playwright install chromium",
     "verify": "npm run lint && npm run typecheck && npm run test && npm run build"
   },

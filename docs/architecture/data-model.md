@@ -37,9 +37,7 @@ Indexes: `pattern_id`; `attempt_id` is unique.
 
 ### `app_meta`
 
-| Key | Purpose |
-| --- | --- |
-| `starter_pack_seeded` | Marker that the Starter Pack has been seeded once. A fresh database is one without this marker, not one with empty tables. Deleting every `WordPattern` does not clear it. |
+A single-column markers table: `key text PRIMARY KEY`. The MVP marker is `starter_pack_seeded`: its presence means the Starter Pack has been seeded once. A fresh database is one without this marker, not one with empty tables. Deleting every `WordPattern` does not clear the marker.
 
 ### `schema_migrations`
 

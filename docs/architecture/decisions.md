@@ -21,6 +21,17 @@ Also keep the API endpoints table in `backend.md` up to date.
 
 ## Decision log
 
+### 2026-12-18 — Seeding implementation details: marker claim, migrations before `db:seed`, test isolation
+
+- **Context:** Implementing the seeding slice required details that earlier entries left open: the columns of `app_meta`, how concurrent or failed seeds avoid partial/duplicate data, whether `db:seed` applies migrations after `db:reset`, and how real-Postgres tests isolate themselves.
+- **Decision:**
+  - `app_meta` is a single-column table (`key text PRIMARY KEY`); the presence of `starter_pack_seeded` is the marker. No value/timestamp column is added.
+  - `initializeDatabase(pool)` in `db/seed.ts` applies migrations first and then seeds in one transaction. The transaction claims the marker with `INSERT ... ON CONFLICT (key) DO NOTHING RETURNING key`; if no row returns, it skips. Otherwise it inserts file entries with `INSERT ... ON CONFLICT (word) DO NOTHING RETURNING id`, counts actually inserted rows, and commits. Any error rolls back the marker and all words.
+  - Startup and `npm run db:seed` both call `initializeDatabase`, so `db:seed` works after `db:reset`; `N` in `Starter Pack seeded: N patterns.` is the number actually inserted. Startup adds no seed log lines. CLI/startup errors print a safe message without connection strings.
+  - `src/test/db.ts` (`useTestDatabase()`) requires `TEST_DATABASE_URL`, applies migrations in `beforeAll`, truncates `solve_attempts, word_patterns, app_meta RESTART IDENTITY CASCADE` before every test while keeping `schema_migrations`, and closes its pool in `afterAll`. `db:reset` drops all app tables including `schema_migrations`.
+- **Alternatives:** A separate `SELECT` then `INSERT` check — rejected because it races and needs a second mechanism; adding `value` or timestamp columns to `app_meta` — rejected as unused for the marker; database `CHECK` constraints — rejected because field validation stays at the API/seed boundary and the schema enforces keys, uniqueness, not-null and foreign keys; truncating `schema_migrations` and re-migrating before every test — rejected as slower with no isolation benefit.
+- **Consequences:** Seeding is atomic and idempotent under concurrent runs, `db:seed` and startup share one routine, and real-Postgres tests can run in any order. The marker is permanent until the schema is deliberately reset.
+
 ### 2026-12-18 — Pet-project simplifications and doc cleanup
 
 - **Context:** A strict review of the architecture docs found a stale description of the starter, a small wording mismatch for optional fields, and a few structures and abstractions that are more than this simple pet project needs: a separate `domain/` layer, a mandatory shared `useRequest` hook, and an unused `created_at` index on `solve_attempts`.
