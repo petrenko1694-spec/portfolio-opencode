@@ -25,7 +25,7 @@ Everyone who loves crosswords.
 
 ### In scope (MVP)
 
-* **Entities & Storage:** `WordPattern` (word, derived length, optional Clue Note, optional Tag, created timestamp) and `SolveAttempt` (client `attemptId`, pattern reference, solved boolean, solve time in milliseconds, Drill Mode, Drill Prompt, timestamp), persisted as described in `docs/architecture.md`. The bundled `DictionaryWord` list (ENABLE, 2–15 letters) is loaded into Express memory at startup. `data/seed.json` is the Starter Pack source: it seeds a fresh database and tops up short drills.
+* **Entities & Storage:** `WordPattern` (word, derived length, optional Clue Note, optional Tag, created timestamp) and `SolveAttempt` (client `attemptId`, pattern reference, solved boolean, solve time in milliseconds, Drill Mode, Drill Prompt, timestamp), persisted as described in `docs/architecture/data-model.md`. The bundled `DictionaryWord` list (300-word project list in `apps/api/assets/words.txt`, 2–15 letters) is loaded into Express memory at startup. `data/seed.json` is the Starter Pack source: it seeds a fresh database and tops up short drills.
 * **Starter Pack:** `data/seed.json` holds 15–20 sample `WordPattern` entries. It is seeded once on a fresh database. A Practice Drill with fewer than five saved words tops up from this file and re-adds the chosen words.
 * **Backend API (Node.js/Express):**
   * `GET /api/search?mask=...&letters=...` for Mask and Letter Pool matching.
@@ -46,7 +46,7 @@ Everyone who loves crosswords.
 * **Multiple Tags per WordPattern:** one optional Tag only; no Tag catalogue, rename, merge, or deletion.
 * **Live search / type-ahead:** search runs only on the explicit Search action.
 * **Server-side answer verification:** the client judges the answer; `solved` is trusted.
-* **Long words and stress layouts:** words, Masks and Letter Pools are 2–15; Tags are 1–30; Drill Prompts are 1–60.
+* **Long words and stress layouts:** words are 2–15 letters; Masks and Letter Pools must be non-empty and at most 15 letters/positions after spaces are ignored; Tags are 1–30; Drill Prompts are 1–60.
 * **User accounts & login:** no registration, passwords, OAuth, or multi-user permissions (runs as a single-user local or demo workspace).
 * **Payments & paid APIs:** no subscriptions, paywalls, or paid dictionary/AI definition services.
 * **Native mobile apps & offline sync:** web browser only; no iOS/Android builds or complex PWA caching.
@@ -86,9 +86,10 @@ The checks below are the test contract for the MVP. Every request and response i
 * Given the Player enters the Letter Pool `A E P L T`, when the search runs, then every result can be formed from a subset of those letters, using each letter no more often than it appears; not every pool letter must be used; letter case and spaces are ignored for both fields.
 * Given both a Mask and a Letter Pool, then a word must satisfy both; given only one field has non-whitespace input, only that constraint applies.
 * Given both fields are empty or whitespace, when the Player activates Search, then `Enter a mask, a letter pool, or both.` is shown and no request is sent; the same request to the API returns `400 invalid_query`.
-* The Solver (View) applies the character and length rules below before sending, checking characters first and then length, so an invalid query is never sent from the UI; the API applies the same rules to callers that bypass it and returns `400 invalid_query`.
+* The Solver (View) applies the character and length rules below before sending, checking characters first and then length (at most 15), so an invalid query is never sent from the UI; the API applies the same rules to callers that bypass it and returns `400 invalid_query`.
 * Given a Mask contains a character that is not an ASCII letter or `_`, or a Letter Pool contains a character that is not an ASCII letter, after spaces are ignored and case is normalised, when the Player activates Search, then no request is sent and the Solver (View) shows `Search failed: invalid characters.` with no results; the same query sent directly to the API returns `400 invalid_query`.
 * Given a Mask has more than 15 positions, counted after spaces are ignored, or a Letter Pool has more than 15 letters after spaces are ignored, when the Player activates Search, then no request is sent and the Solver (View) shows `Search failed: use at most 15 letters or positions.` with no results; the same query sent directly to the API returns `400 invalid_query`.
+* Given a Mask or a Letter Pool with 1–15 letters/positions after spaces are ignored, including a single character (such as `_` or `a`), then it is valid search input: the request is sent, the API returns `200 { words: [], truncated: false }` when no `DictionaryWord` matches, and the Solver (View) shows `No words match these constraints.`; it is not `400 invalid_query`.
 * Given no `DictionaryWord` matches, then the Solver (View) shows `No words match these constraints.` and no error.
 * Given more than 200 words match, then the API returns `{ words, truncated: true }` with the first 200 in the documented order and the Solver (View) shows `Showing the first 200 words.`; given 200 or fewer match, `truncated` is `false` and that message is not shown.
 * Given a search is in flight, then **Search** is disabled and `Searching…` is shown; a late response from an earlier request is ignored.
@@ -180,11 +181,11 @@ The checks below are the test contract for the MVP. Every request and response i
 
 ## 6. Data
 
-All timestamps are UTC ISO 8601 strings. JSON uses camelCase; database column names use snake_case, as recorded in `docs/architecture.md`. `data/seed.json` is the Starter Pack source: it seeds a fresh database and tops up short drills. The running app never writes to it.
+All timestamps are UTC ISO 8601 strings. JSON uses camelCase; database column names use snake_case, as recorded in `docs/architecture/data-model.md`. `data/seed.json` is the Starter Pack source: it seeds a fresh database and tops up short drills. The running app never writes to it.
 
 ### DictionaryWord
 
-A read-only word from the bundled ENABLE word list, normalized to uppercase A–Z and 2–15 letters. It is not persisted, has no `id`, Clue Note or Tag, and cannot be edited. Search results are `DictionaryWord`s. Tests inject a small fixed dictionary so results do not depend on the full list.
+A read-only word from the bundled 300-word project word list (`apps/api/assets/words.txt`), normalized to uppercase A–Z and 2–15 letters. It is not persisted, has no `id`, Clue Note or Tag, and cannot be edited. Search results are `DictionaryWord`s. Tests inject a small fixed dictionary so results do not depend on the full list.
 
 ### WordPattern
 
@@ -254,4 +255,3 @@ A `Drill Session` is not persisted; there is no drill-session table. It contains
 ## 7. Open questions
 
 * Are the current 15 Starter Pack entries in `data/seed.json` final, or should they be replaced?
-* Which exact ENABLE attribution text should the app show, and where?
