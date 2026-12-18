@@ -2,10 +2,10 @@
 
 `apps/api` — Node.js, Express 5, TypeScript. Read together with `data-model.md`; the rationale for each decision is in `decisions.md`.
 
-## Starter infrastructure
+## Current state
 
-- Current starter state: the API is a single file, `src/server.ts`. It exports the Express `app` (so tests can use it without a network port) and starts listening only when the file is run directly. The target MVP structure and endpoints are described below.
-- Today the starter has one endpoint: `GET /api/version` → `{ "name": "api", "version": "0.1.0" }`. The MVP endpoints are in the table below.
+- The app is built in `src/app.ts` (`createApp({ repository, dictionaryWords })`); `src/server.ts` keeps `export const app` (so tests can use it without a network port), `serveFrontend` and the `import.meta.main` entry that starts listening only when the file is run directly.
+- Implemented endpoints: `GET /api/version` → `{ "name": "api", "version": "0.1.0" }`, `GET /api/search`, `GET /api/patterns` and `POST /api/patterns`. The remaining MVP endpoints are in the table below.
 - In development Node.js runs the TypeScript file directly (`node --watch`); `npm run build` compiles it to `dist/`.
 - In production (`npm start` runs `dist/server.js`) Express also serves the built frontend from `apps/web/dist` (`serveFrontend`). Every non-`/api` GET request gets `index.html`. The port comes from `PORT`, then `API_PORT`, then 3001.
 
@@ -39,7 +39,7 @@ apps/api/
 - Keep `export const app`, `serveFrontend` and the `import.meta.main` check in `apps/api/src/server.ts` so tests can import the app without starting a server and production can serve the frontend.
 - Node.js runs the `.ts` files directly in development: relative imports use the `.ts` extension, and only erasable TypeScript syntax is allowed (no `enum`, `namespace` or parameter properties).
 - `app.ts` builds the whole Express app: all routes including `/api/version`, the 10 KB JSON parser, the error middleware and the `/api` 404. `server.ts` keeps `export const app = createApp({ repository, dictionaryWords })` wired to the Postgres repository and the `dictionaryWords` loaded from `assets/words.txt`.
-- The `pg.Pool` in `db/pool.ts` is created lazily on the first query, so importing `app` never opens a database connection and needs no `DATABASE_URL`. Inside `import.meta.main`, `server.ts` validates `DATABASE_URL`, applies migrations, runs the Starter Pack seed routine once, and only then starts listening.
+- The `pg.Pool` in `db/pool.ts` is created lazily on the first query, so importing `app` never opens a database connection and needs no `DATABASE_URL`. `createPostgresPatternsRepository(getPool)` receives the `getPool` thunk and calls it only inside its query methods. Inside `import.meta.main`, `server.ts` validates `DATABASE_URL`, applies migrations, runs the Starter Pack seed routine once, and only then starts listening.
 - Route tests call `createApp({ repository, dictionaryWords })` from `app.ts` with a fake repository and a fixed `dictionaryWords` list. The fake mirrors the unique constraints on `word` and `attempt_id`; production wires `createApp` to the Postgres repository and the loaded `dictionaryWords`. `createApp` does not take the Starter Pack: `db/starterPack.ts` reads `data/seed.json` and its words are passed to the Postgres repository when it is created in `server.ts`; the fake repository receives a small fixed pack array in tests.
 - File paths use `new URL(..., import.meta.url)` so they resolve the same from `src/` and `dist/`: `dictionary.ts` → `../assets/words.txt`, `db/migrate.ts` → `../../migrations/`, `db/starterPack.ts` → `../../../../data/seed.json` (repository root). Nothing is copied by the build.
 - `db:reset` (`src/scripts/reset.ts`) resets the separate test branch through `TEST_DATABASE_URL`, never the development database, and fails when `TEST_DATABASE_URL` is missing. It drops the app tables (`DROP TABLE IF EXISTS solve_attempts, word_patterns, app_meta, schema_migrations CASCADE`); migrations run on the next startup, `db:seed` or in the db tests.
@@ -68,9 +68,9 @@ apps/api/
 | Method | Path | Description | Response | Status |
 | --- | --- | --- | --- | --- |
 | GET | `/api/version` | API name and version | `200 { name, version }` | Implemented |
-| GET | `/api/search` | Search dictionary words by mask and/or letter pool | `200 { words, truncated }`; `400 invalid_query` | Planned |
-| GET | `/api/patterns` | List the saved deck | `200 { patterns: WordPattern[] }`; `500 internal_error` | Planned |
-| POST | `/api/patterns` | Save a word to the deck | `201 { pattern: WordPattern }`; `400 invalid_word / invalid_clue_note / invalid_tag`; `409 duplicate_word` | Planned |
+| GET | `/api/search` | Search dictionary words by mask and/or letter pool | `200 { words, truncated }`; `400 invalid_query` | Implemented |
+| GET | `/api/patterns` | List the saved deck | `200 { patterns: WordPattern[] }`; `500 internal_error` | Implemented |
+| POST | `/api/patterns` | Save a word to the deck | `201 { pattern: WordPattern }`; `400 invalid_word / invalid_clue_note / invalid_tag`; `409 duplicate_word` | Implemented |
 | DELETE | `/api/patterns/:id` | Delete a saved word | `204`; `400 invalid_request`; `404 pattern_not_found` | Planned |
 | POST | `/api/drill/top-up` | Insert missing Starter Pack words when the deck has fewer than five | `201 { added: WordPattern[] }`; `500 internal_error` | Planned |
 | POST | `/api/attempts` | Record one drill answer idempotently | `201 { attempt: SolveAttempt }`; `200 { attempt }` for a repeated `attemptId`; `400 invalid_attempt`; `404 pattern_not_found` | Planned |
@@ -90,7 +90,7 @@ apps/api/
 
 ### Search — `GET /api/search?mask=...&letters=...`
 
-- Input is normalized to uppercase A–Z with spaces ignored. A Mask may contain only ASCII letters and `_`; a Letter Pool only ASCII letters. Invalid characters, more than 15 mask positions or more than 15 pool letters, and both fields empty/whitespace return `400 invalid_query`.
+- Input is normalized to uppercase A–Z with every `\s` whitespace character ignored. A Mask may contain only ASCII letters and `_`; a Letter Pool only ASCII letters, checked before uppercasing so a non-ASCII letter cannot grow into ASCII letters. Invalid characters, more than 15 mask positions or more than 15 pool letters, and both fields empty/whitespace return `400 invalid_query`. A repeated or non-string `mask`/`letters` query parameter returns `400 invalid_query`; unknown query parameters are ignored.
 - Search input is only bounded above: after spaces are ignored, 1–15 mask positions or pool letters are valid. A 1-character Mask or Letter Pool is accepted and matches no 2–15-letter `DictionaryWord`, returning `200 { words: [], truncated: false }` (the 2–15 range is a word-length rule, not a query-length rule). The Solver checks characters first, then `> 15`, and sends no request for empty input.
 - At least one of Mask or Letter Pool is required. If both are supplied, both constraints apply; if only one has non-whitespace input, only that constraint applies.
 - A Mask matches words of exactly its length with fixed letters in position. A Letter Pool matches any word formed from a subset of the letters, using each letter no more than its available count (not every pool letter must be used).
