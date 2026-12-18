@@ -218,8 +218,9 @@ new URL('../../../../data/seed.json', import.meta.url)
                            └─ fetch('/api/version')
                                 └─ Vite proxy з apps/web/vite.config.ts
                                      └─ http://localhost:3001/api/version
-                                          └─ app.get('/api/version') у apps/api/src/server.ts
-                                               └─ packageInfo з apps/api/package.json
+                                          └─ Express: middleware з createApp() у apps/api/src/app.ts
+                                               └─ versionRouter.get('/version') у apps/api/src/routes/version.ts
+                                                    └─ packageInfo з apps/api/package.json
 ```
 
 Далі `App.tsx` показує статус:
@@ -305,7 +306,9 @@ npm run db:reset
 | `apps/api/src/db/starterPack.ts` | `readStarterPack()`, `parseStarterPack()`, `optionalText()` — читають і нормалізують `data/seed.json`. |
 | `apps/api/src/db/seed.ts` | `STARTER_PACK_MARKER`, `seedStarterPack()`, `initializeDatabase()`, `formatSeedResult()`. |
 | `apps/api/src/db/pool.ts` | `createPool()`, `getPool()`, `closePool()`, `safeErrorMessage()`. |
-| `apps/api/src/server.ts` | `startServer()`, `app`, `serveFrontend()`, `app.get('/api/version')`. |
+| `apps/api/src/server.ts` | `startServer()`, `app`, `serveFrontend()`. |
+| `apps/api/src/app.ts` | `createApp()` — збирає Express, JSON-парсер, маршрути й обробник помилок. |
+| `apps/api/src/routes/version.ts` | `versionRouter.get('/version')` — віддає `{ name, version }` із `apps/api/package.json`. |
 | `apps/api/src/scripts/seed.ts` | `main()` для `npm run db:seed`. |
 | `apps/api/src/scripts/reset.ts` | `main()` для `npm run db:reset`. |
 | `apps/api/src/test/db.ts` | `getTestDatabaseUrl()`, `useTestDatabase()`, `TRUNCATE_APP_TABLES_SQL`. |

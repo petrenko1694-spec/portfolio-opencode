@@ -1,0 +1,166 @@
+import type { ErrorCode } from './errors.ts';
+
+// Every validator returns either the normalized value or the exact error to send.
+export interface ValidationSuccess<T> {
+  ok: true;
+  value: T;
+}
+
+export interface ValidationFailure {
+  ok: false;
+  code: ErrorCode;
+  message: string;
+}
+
+export type ValidationResult<T> = ValidationSuccess<T> | ValidationFailure;
+
+export interface SearchQuery {
+  mask: string;
+  letters: string;
+}
+
+export interface NewPatternInput {
+  word: string;
+  clueNote: string | null;
+  tag: string | null;
+}
+
+const MAX_SEARCH_INPUT_LENGTH = 15;
+const MAX_CLUE_NOTE_LENGTH = 280;
+const MAX_TAG_LENGTH = 30;
+
+const WHITESPACE = /\s/g;
+const MASK_CHARACTERS = /^[A-Za-z_]*$/;
+const LETTER_POOL_CHARACTERS = /^[A-Za-z]*$/;
+const WORD_CHARACTERS = /^[A-Za-z]{2,15}$/;
+const TAG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function success<T>(value: T): ValidationSuccess<T> {
+  return { ok: true, value };
+}
+
+function failure(code: ErrorCode, message: string): ValidationFailure {
+  return { ok: false, code, message };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readQueryPart(query: unknown, key: string): unknown {
+  return isRecord(query) ? query[key] : undefined;
+}
+
+// Characters are checked before the length, and both on the whitespace-stripped input before
+// it is uppercased, so a non-ASCII letter can never grow into valid ASCII letters.
+function normalizeSearchPart(
+  value: unknown,
+  characters: RegExp,
+  label: string,
+  characterMessage: string,
+): ValidationResult<string> {
+  if (value === undefined) return success('');
+  if (typeof value !== 'string') {
+    return failure('invalid_query', `${label} must be a single string.`);
+  }
+
+  const compact = value.replace(WHITESPACE, '');
+  if (!characters.test(compact)) {
+    return failure('invalid_query', characterMessage);
+  }
+  if (compact.length > MAX_SEARCH_INPUT_LENGTH) {
+    return failure('invalid_query', 'Use at most 15 letters or positions.');
+  }
+
+  return success(compact.toUpperCase());
+}
+
+// `mask` and `letters` may each be absent or blank; unknown query parameters are ignored.
+// A 1-character mask or pool is valid, and both fields blank is invalid.
+export function validateSearchQuery(query: unknown): ValidationResult<SearchQuery> {
+  const mask = normalizeSearchPart(
+    readQueryPart(query, 'mask'),
+    MASK_CHARACTERS,
+    'Mask',
+    'A mask may contain only letters and "_".',
+  );
+  if (!mask.ok) return mask;
+
+  const letters = normalizeSearchPart(
+    readQueryPart(query, 'letters'),
+    LETTER_POOL_CHARACTERS,
+    'Letter pool',
+    'A letter pool may contain only letters.',
+  );
+  if (!letters.ok) return letters;
+
+  if (mask.value === '' && letters.value === '') {
+    return failure('invalid_query', 'Enter a mask, a letter pool, or both.');
+  }
+
+  return success({ mask: mask.value, letters: letters.value });
+}
+
+function normalizeWord(value: unknown): ValidationResult<string> {
+  if (typeof value !== 'string') {
+    return failure('invalid_word', 'A word is required.');
+  }
+
+  const trimmed = value.trim();
+  if (!WORD_CHARACTERS.test(trimmed)) {
+    return failure('invalid_word', 'Use 2–15 letters.');
+  }
+
+  return success(trimmed.toUpperCase());
+}
+
+function normalizeClueNote(value: unknown): ValidationResult<string | null> {
+  if (value === undefined || value === null) return success(null);
+  if (typeof value !== 'string') {
+    return failure('invalid_clue_note', 'A clue note must be a string.');
+  }
+
+  const trimmed = value.trim();
+  if (trimmed === '') return success(null);
+  if (trimmed.length > MAX_CLUE_NOTE_LENGTH) {
+    return failure('invalid_clue_note', 'Use at most 280 characters.');
+  }
+
+  return success(trimmed);
+}
+
+function normalizeTag(value: unknown): ValidationResult<string | null> {
+  if (value === undefined || value === null) return success(null);
+  if (typeof value !== 'string') {
+    return failure('invalid_tag', 'A tag must be a string.');
+  }
+
+  const trimmed = value.trim();
+  if (trimmed === '') return success(null);
+
+  const tag = trimmed.toLowerCase();
+  if (tag.length > MAX_TAG_LENGTH || !TAG_PATTERN.test(tag)) {
+    return failure('invalid_tag', 'Use 1–30 lowercase letters, digits or single hyphens.');
+  }
+
+  return success(tag);
+}
+
+// Checks word, then clueNote, then tag; the first failure decides the error code.
+// Unknown body fields and a client-supplied `length` are ignored.
+export function validateNewPattern(body: unknown): ValidationResult<NewPatternInput> {
+  if (!isRecord(body)) {
+    return failure('invalid_request', 'Request body must be a JSON object.');
+  }
+
+  const word = normalizeWord(body.word);
+  if (!word.ok) return word;
+
+  const clueNote = normalizeClueNote(body.clueNote);
+  if (!clueNote.ok) return clueNote;
+
+  const tag = normalizeTag(body.tag);
+  if (!tag.ok) return tag;
+
+  return success({ word: word.value, clueNote: clueNote.value, tag: tag.value });
+}

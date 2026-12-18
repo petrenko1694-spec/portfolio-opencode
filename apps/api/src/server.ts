@@ -1,29 +1,19 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
+import { createApp } from './app.ts';
 import { closePool, getPool, safeErrorMessage } from './db/pool.ts';
 import { initializeDatabase } from './db/seed.ts';
-
-interface PackageInfo {
-  name: string;
-  version: string;
-}
-
-// Read the name and version from apps/api/package.json.
-// The relative URL works both from src/ (development) and dist/ (production build).
-const packageInfo = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-) as PackageInfo;
+import { readDictionaryWords } from './dictionary.ts';
+import { createPostgresPatternsRepository } from './repositories/patterns.ts';
 
 // The Express app is exported so tests can call it without opening a network port.
-export const app = express();
-
-// Parse JSON request bodies (needed as soon as you add POST/PUT endpoints).
-app.use(express.json());
-
-app.get('/api/version', (_request, response) => {
-  response.json({ name: packageInfo.name, version: packageInfo.version });
+// The repository only calls getPool() inside its methods, so importing this module needs no
+// DATABASE_URL and opens no database connection.
+export const app = createApp({
+  repository: createPostgresPatternsRepository(getPool),
+  dictionaryWords: readDictionaryWords(),
 });
 
 // Production: serve the built frontend (apps/web/dist) from Express, so the whole
