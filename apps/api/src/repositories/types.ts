@@ -19,4 +19,5 @@ export interface NewWordPattern {
 export interface Repository {
   listPatterns(): Promise<WordPattern[]>;
   createPattern(input: NewWordPattern): Promise<WordPattern | null>;
+  deletePattern(id: string): Promise<boolean>;
 }

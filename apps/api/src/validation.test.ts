@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ErrorCode } from './errors.ts';
 import {
   validateNewPattern,
+  validatePatternId,
   validateSearchQuery,
   type ValidationResult,
 } from './validation.ts';
@@ -114,6 +115,39 @@ describe('validateSearchQuery', () => {
     const lengthResult = validateSearchQuery({ mask: 'A'.repeat(16) });
     expect(lengthResult).toMatchObject({ ok: false, code: 'invalid_query' });
     if (!lengthResult.ok) expect(lengthResult.message).toContain('15');
+  });
+});
+
+describe('validatePatternId', () => {
+  it('accepts only positive decimal strings without leading zeroes', () => {
+    expect(validatePatternId('1')).toEqual({ ok: true, value: '1' });
+    expect(validatePatternId('2147483648')).toEqual({ ok: true, value: '2147483648' });
+    expect(validatePatternId('999999999999999999999999999999')).toEqual({
+      ok: true,
+      value: '999999999999999999999999999999',
+    });
+  });
+
+  it('rejects zero, leading zeroes, signs, decimals, exponent notation, whitespace and non-strings', () => {
+    const invalidValues = [
+      '0',
+      '01',
+      '-1',
+      '+1',
+      '1.0',
+      '1e2',
+      ' 1',
+      '1 ',
+      '1\n',
+      '',
+      undefined,
+      null,
+      1,
+    ];
+
+    for (const value of invalidValues) {
+      expectFailure(validatePatternId(value), 'invalid_request');
+    }
   });
 });
 

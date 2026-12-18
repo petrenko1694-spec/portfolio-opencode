@@ -10,7 +10,7 @@ These docs record **how** the application is built and **why**. Keep them short 
 
 ## Current implementation
 
-The MVP is being implemented in slices. The API currently supports version, search, and pattern list/create endpoints; the frontend has hash navigation, Solver search and save-to-deck interactions, while Deck, Practice, and Stats are still placeholders. See `backend.md`, `frontend.md`, and `docs/requirements.md` for implemented and remaining scope.
+The MVP is being implemented in slices. The API currently supports version, search, and pattern list/create/delete endpoints; the frontend has hash navigation, Solver search/save interactions, and Deck listing/deletion. Practice and Stats remain placeholders. See `backend.md`, `frontend.md`, and `docs/requirements.md` for implemented and remaining scope.
 
 | Part | Location | Technology |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ The MVP is being implemented in slices. The API currently supports version, sear
 ## Libraries
 
 - Backend (`apps/api`): Express 5, TypeScript and `pg` for Neon Postgres. No ORM (plain SQL with numbered migrations), no validation library, no config library; local scripts use Node's `--env-file-if-exists`.
-- Frontend (`apps/web`): React 19 and React DOM with Tailwind CSS 4. No router, state-management, form, validation or UI component library; navigation uses the URL hash. Native `<dialog>` is reserved for the planned Deck delete confirmation.
+- Frontend (`apps/web`): React 19 and React DOM with Tailwind CSS 4. No router, state-management, form, validation or UI component library; navigation uses the URL hash. Native `<dialog>` provides the Deck delete confirmation.
 - Shared types: none; `apps/web/src/api.ts` mirrors the API types manually.
 - Folder layouts and rules: `backend.md`, `frontend.md`, `data-model.md`.
 
@@ -43,7 +43,7 @@ Browser ──► Vite dev server (localhost:5173) ──/api/*──► Express
 ### Errors and response envelopes
 
 - Every API route lives under `/api`, returns JSON, and errors use `{ error: { code, message } }` with a human-readable message.
-- Error codes and statuses: `400 invalid_request` (malformed JSON, a body that is not a JSON object, or a `:id` that is not a positive integer), `400 invalid_query` (search), `400 invalid_word` / `invalid_clue_note` / `invalid_tag` (pattern fields), `400 invalid_attempt` (attempt fields), `404 pattern_not_found`, `404 not_found` (unknown route), `409 duplicate_word`, `413 payload_too_large` (body over 10 KB), `500 internal_error`.
+- Error codes and statuses: `400 invalid_request` (malformed JSON, a non-object or unparsed body, or a `:id` that does not match `/^[1-9]\d*$/`), `400 invalid_query` (search), `400 invalid_word` / `invalid_clue_note` / `invalid_tag` (pattern fields), `400 invalid_attempt` (attempt fields), `404 pattern_not_found`, `404 not_found` (unknown route), `409 duplicate_word`, `413 payload_too_large` (body over 10 KB), `500 internal_error`.
 - Every success response wraps its data under a named field: search `{ words, truncated }`; deck `{ patterns }`; create pattern `201 { pattern }`; top-up `201 { added }`; attempt `201 { attempt }`, repeated `attemptId` `200 { attempt }`; stats `{ byLength, byTag, mostMissed, untaggedWords }`; version `{ name, version }`. `DELETE` returns `204` with no body.
 - JSON uses camelCase; database tables and columns use snake_case.
 - Ordering, rounding, per-endpoint shapes and validation order are listed in `backend.md`.
@@ -52,7 +52,7 @@ Browser ──► Vite dev server (localhost:5173) ──/api/*──► Express
 
 - Validate input at the route boundary.
 - For a known body field, a missing field, wrong value type or invalid value returns that field's own code and never `invalid_request`: `invalid_word`, `invalid_clue_note`, `invalid_tag` or `invalid_attempt`.
-- `invalid_request` covers only malformed JSON, a body that is not a JSON object, and a `:id` that is not a positive integer.
+- `invalid_request` covers malformed JSON, a body that is not an ordinary object (including an absent or unparsed body due to a missing/non-JSON `Content-Type`), and a `:id` that does not match `/^[1-9]\d*$/`. An empty object is still validated field-by-field.
 - `POST /api/patterns` checks `word`, then `clueNote`, then `tag`; the first failing check decides the code. `POST /api/attempts` validates every field first, then looks up an existing `attemptId` (`200`), and only for a new `attemptId` checks that `patternId` exists (`404 pattern_not_found`).
 - Request bodies are JSON of at most 10 KB; a larger body returns `413 payload_too_large` and creates nothing. Unknown body fields and unknown query parameters are ignored; a client-supplied `length` is ignored.
 - Field limits and rules: words are 2–15 letters; search input (Mask or Letter Pool) is 1–15 letters/positions after spaces are ignored (a 1-character query is valid and matches no word; both fields empty is `400 invalid_query`); Clue Notes at most 280 characters; Tags 1–30 lowercase letters, digits or single hyphens; Drill Prompts 1–60 characters. Full rules are in `docs/requirements.md` and `backend.md`.

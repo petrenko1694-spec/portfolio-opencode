@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { AppError } from '../errors.ts';
 import type { Repository } from '../repositories/types.ts';
-import { validateNewPattern } from '../validation.ts';
+import { validateNewPattern, validatePatternId } from '../validation.ts';
 
 export function createPatternsRouter(repository: Repository): Router {
   const router = Router();
@@ -24,6 +24,20 @@ export function createPatternsRouter(repository: Repository): Router {
     }
 
     response.status(201).json({ pattern });
+  });
+
+  router.delete('/patterns/:id', async (request, response) => {
+    const id = validatePatternId(request.params.id);
+    if (!id.ok) {
+      throw new AppError(400, id.code, id.message);
+    }
+
+    const deleted = await repository.deletePattern(id.value);
+    if (!deleted) {
+      throw new AppError(404, 'pattern_not_found', 'That word was not found.');
+    }
+
+    response.status(204).end();
   });
 
   return router;

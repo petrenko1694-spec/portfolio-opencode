@@ -40,6 +40,18 @@ describe('createPostgresPatternsRepository', () => {
     expect(patterns.map((pattern) => pattern.word)).toEqual(['SLATE']);
   });
 
+  it('creates exactly one row for concurrent saves of the same word', async () => {
+    const results = await Promise.all([
+      repository.createPattern({ word: 'SLATE', clueNote: null, tag: null }),
+      repository.createPattern({ word: 'SLATE', clueNote: 'Another note', tag: 'other' }),
+    ]);
+    const patterns = await repository.listPatterns();
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(results.filter((pattern) => !pattern)).toHaveLength(1);
+    expect(patterns.map(({ word }) => word)).toEqual(['SLATE']);
+  });
+
   it('lists patterns newest first, then by id descending', async () => {
     await pool.query(
       `INSERT INTO word_patterns (word, created_at) VALUES
@@ -53,6 +65,39 @@ describe('createPostgresPatternsRepository', () => {
 
     expect(patterns.map((pattern) => pattern.word)).toEqual(['EAT', 'ABLE', 'TEA', 'AT']);
     expect(patterns.map((pattern) => pattern.length)).toEqual([3, 4, 3, 2]);
+  });
+
+  it('deletes a pattern and cascades to its attempts', async () => {
+    const pattern = await repository.createPattern({ word: 'SLATE', clueNote: null, tag: null });
+    if (!pattern) throw new Error('Expected the pattern to be created.');
+
+    await pool.query(
+      `INSERT INTO solve_attempts (attempt_id, pattern_id, solved, solve_time_ms, mode, prompt)
+       VALUES ($1, $2, true, 1200, 'mask', 'S _ A T E')`,
+      ['attempt-for-slate', pattern.id],
+    );
+
+    await expect(repository.deletePattern(String(pattern.id))).resolves.toBe(true);
+    await expect(repository.deletePattern(String(pattern.id))).resolves.toBe(false);
+    const remaining = await pool.query('SELECT id FROM solve_attempts WHERE pattern_id = $1', [pattern.id]);
+    expect(remaining.rows).toEqual([]);
+  });
+
+  it('returns exactly one successful result for two concurrent deletes', async () => {
+    const pattern = await repository.createPattern({ word: 'ABLE', clueNote: null, tag: null });
+    if (!pattern) throw new Error('Expected the pattern to be created.');
+
+    const results = await Promise.all([
+      repository.deletePattern(String(pattern.id)),
+      repository.deletePattern(String(pattern.id)),
+    ]);
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(results.filter((deleted) => !deleted)).toHaveLength(1);
+  });
+
+  it('treats a positive id above the PostgreSQL int4 range as missing', async () => {
+    await expect(repository.deletePattern('2147483648')).resolves.toBe(false);
   });
 
   it('returns an empty list for an empty deck', async () => {

@@ -45,5 +45,26 @@ export function createPostgresPatternsRepository(getPool: () => Pool): Repositor
       // No row means the normalized word is already in the deck.
       return row ? toWordPattern(row) : null;
     },
+
+    async deletePattern(id: string) {
+      try {
+        const result = await getPool().query<{ id: number }>(
+          'DELETE FROM word_patterns WHERE id = $1 RETURNING id',
+          [id],
+        );
+        return result.rows.length > 0;
+      } catch (error: unknown) {
+        // A syntactically valid but out-of-range path id cannot match a PostgreSQL int4 id.
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === '22003'
+        ) {
+          return false;
+        }
+        throw error;
+      }
+    },
   };
 }
