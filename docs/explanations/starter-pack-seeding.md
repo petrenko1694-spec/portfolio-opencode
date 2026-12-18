@@ -7,7 +7,7 @@
 - під час старту API — до того, як Express почне слухати порт;
 - або вручну через `npm run db:seed`.
 
-Браузер відкриває React-застосунок і робить `GET /api/version`, але цей запит не читає `word_patterns`. На момент відкриття сторінки сід уже виконаний, якщо база була свіжа. Побачити список збережених слів у браузері поки неможливо, бо Deck API та Deck View ще не реалізовані.
+Браузер відкриває React-застосунок; Solver робить `GET /api/patterns`, щоб позначати результати пошуку, але окремого Deck View зі списком керування словами ще немає. `GET /api/version` теж доступний, але він не читає `word_patterns`. На момент відкриття Solver сід уже виконаний, якщо база була свіжою.
 
 Свіжа база — це база **без маркера** `app_meta.starter_pack_seeded`, а не база з порожніми таблицями. Повторний запуск сіда нічого не дублює.
 
@@ -236,7 +236,7 @@ Connected to api v0.1.0
 - на момент запиту сід уже завершився, бо `startServer()` викликав `initializeDatabase()` **до** `app.listen()`;
 - у браузері немає екрана, який показує засіяні слова, бо `/api/patterns` і Deck View ще не реалізовані.
 
-У тесті `e2e/smoke.spec.ts` відбувається те саме: `page.goto('/')`, після чого Playwright перевіряє заголовок і статус `Connected to ...`.
+У поточному `e2e/solver.spec.ts` Playwright перевіряє, що Starter Pack уже присутній: пошук `SLATE` позначає його як `Saved`; далі тест зберігає `ABLE` і перевіряє його після перезавантаження сторінки.
 
 ## Як перевірити, що дані справді в базі
 
@@ -292,9 +292,10 @@ npm run db:reset
 
 - вимагає `TEST_DATABASE_URL`;
 - передає його API-серверу як `DATABASE_URL`;
-- встановлює `reuseExistingServer: false`, тому не перевикористовує запущений `npm run dev`.
+- API не перевикористовує dev-сервер (`reuseExistingServer: false`); локально Vite може бути перевикористаний (`reuseExistingServer: !isCI`), у CI — ні;
+- запускає E2E послідовно (`fullyParallel: false`, `workers: 1`), оскільки всі сценарії ділять тестову базу.
 
-Після `db:reset` Playwright піднімає API, той виконує міграції та сід на тестовій базі, і лише потім відкривається браузер для smoke-тесту.
+Після `db:reset` Playwright піднімає API, той виконує міграції та сід на тестовій базі, і лише потім відкривається браузер для сценарію Solver: пошук, Saved marker для Starter Pack `SLATE`, збереження `ABLE` та перевірка після reload.
 
 ## Файли та функції
 
@@ -315,10 +316,11 @@ npm run db:reset
 | `apps/api/vitest.config.ts` | Виключає `*.db.test.ts` зі звичайного `npm run test`. |
 | `apps/api/vitest.db.config.ts` | Запускає лише `*.db.test.ts`, послідовно. |
 | `apps/api/src/db/*.db.test.ts`, `apps/api/src/scripts/*.db.test.ts` | Перевіряють міграції, сід, rollback, CLI та reset на реальному Postgres. |
-| `playwright.config.ts` | Вимагає `TEST_DATABASE_URL`, передає його API як `DATABASE_URL`, не перевикористовує dev-сервер. |
-| `e2e/smoke.spec.ts` | Відкриває сторінку та перевіряє `/api/version`; не перевіряє вміст `word_patterns`. |
-| `apps/web/src/App.tsx` | `App()` — при монтуванні викликає `fetchVersion()`. |
-| `apps/web/src/api.ts` | `fetchVersion()` — робить `fetch('/api/version')`. |
+| `playwright.config.ts` | Вимагає `TEST_DATABASE_URL`, API завжди запускає окремо на тестовій БД; серіалізує сценарії, локально дозволяє перевикористати лише Vite. |
+| `e2e/solver.spec.ts` | Перевіряє пошук, Starter Pack marker `SLATE`, збереження `ABLE` та його наявність після reload. |
+| `apps/web/src/App.tsx` | `App()` — hash-навігація; за замовчуванням монтує Solver. |
+| `apps/web/src/views/SolverPage.tsx` | Пошук і Save to Deck UI; завантажує Saved markers, виконує пошук і збереження через API-клієнт. |
+| `apps/web/src/api.ts` | `request<T>()`, `searchWords()`, `fetchPatterns()`, `savePattern()` — HTTP-клієнт для відповідних API endpoint-ів. |
 | `apps/web/vite.config.ts` | Проксіює `/api` на Express. |
 | `package.json` | Кореневі скрипти `db:seed`, `db:reset`, `test:db`, `test:e2e`. |
 | `apps/api/package.json` | Залежність `pg`; `dev` завантажує кореневий `.env`; `start` запускає `dist/server.js`. |

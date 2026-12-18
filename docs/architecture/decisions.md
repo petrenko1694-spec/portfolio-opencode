@@ -21,6 +21,26 @@ Also keep the API endpoints table in `backend.md` up to date.
 
 ## Decision log
 
+### 2026-12-18 — Story 1 Playwright isolation and Solver-to-Postgres flow
+
+- **Context:** Plan step 7 adds a real-browser check for the Solver and save flow. The tests share a single TEST_DATABASE_URL, and saving a WordPattern mutates it. Reusing an API server could also accidentally route requests to a development database.
+- **Decision:**
+  - **Isolation and ordering.** `npm run test:e2e` continues to run `db:reset` before Playwright. The API `webServer` always uses `reuseExistingServer: false` and receives `TEST_DATABASE_URL` as `DATABASE_URL`; the web server may be reused locally (`reuseExistingServer: !isCI`) but is always fresh in CI. Set `fullyParallel: false` and `workers: 1` so database-changing tests execute sequentially.
+  - **Browser flow.** Replace the starter smoke test with `e2e/solver.spec.ts`: verify Solver starts by default, a Mask search returns the expected ordered DictionaryWords, seeded `SLATE` is Saved/disabled, and `ABLE` can be saved and remains Saved after reload. `ABLE` is not in the Starter Pack; the test tolerates it already being saved on a retry after a partial prior attempt, then reloads and verifies persistence.
+- **Alternatives:** Reuse the API server locally — rejected because it could be connected to the development database; run tests in parallel — rejected because they share and mutate one database; reset the database before every individual test — rejected because the existing root command already provides a clean database per run and the suite is serialized.
+- **Consequences:** Playwright verifies the browser-to-Vite-to-Express-to-Postgres path while keeping all writes on the required test branch. New mutating e2e specs must either be safe on retry or reset/clean their own data.
+
+### 2026-12-18 — Solver UI: hash navigation, request snapshots, and inline save
+
+- **Context:** Frontend plan steps 4–6 connect the existing search and pattern endpoints to a usable Solver. The MVP requires hash navigation, explicit search, accessible loading/error/empty states, protection from stale responses, Saved markers, and saving a search result without introducing a router or state library.
+- **Decision:**
+  - **Navigation and API client.** `App.tsx` owns the four hash views (`#solver`, `#deck`, `#practice`, `#stats`); Solver is the default and unknown hashes resolve to Solver. Only Solver is implemented now; the other links show simple placeholders. `api.ts` owns `request<T>`, `ApiError`, mirrored types, and relative-URL functions for version, search, listing patterns, and saving patterns.
+  - **Local async state.** Solver state stays in `SolverPage`; no shared request hook, cache, or global store is added. Search validates on submit, normalizes into a request snapshot, and Retry reuses that snapshot. AbortController/request IDs ensure an older response cannot replace newer state. The initial `GET /api/patterns` only populates Saved markers; its failure does not block or announce an error that could imply search is unavailable.
+  - **Save form.** The form belongs inline to one result at a time. The DictionaryWord is displayed as read-only text; only Clue Note and Tag are inputs; their values are trimmed before sending and blank values become `null`. A successful save updates the local Saved set and returns focus to the result. A duplicate response keeps the form visible, marks the result Saved, and announces the duplicate copy; field errors preserve entered values.
+  - **Accessibility and tests.** `StatusMessage` is the small shared status/alert region with optional Retry. Inputs use labels and native forms, so Enter submits. Pure search validation and hash parsing live in `lib/`; tests use React Testing Library and mock `fetch`. No dependency is added.
+- **Alternatives:** Add a routing library or global data store — rejected because four hash views and per-view state do not need them; search while typing — rejected because the contract requires explicit Search; retry using current form values — rejected because retry must repeat the failed request exactly; make initial deck failure block search — rejected because saved markers are ancillary and the Solver must remain usable; make the word editable in the save form — rejected because only search results can be saved through the UI.
+- **Consequences:** Steps 4–6 deliver the Solver user flow while keeping the remaining three screens clearly marked as placeholders. Search, save and hash behavior can be tested independently. The full Deck management, Practice, and Stats views remain later plan steps. The Solver and inline save are covered by the browser flow recorded in `2026-12-18 — Story 1 Playwright isolation and Solver-to-Postgres flow`.
+
 ### 2026-12-18 — Search and pattern routes: whitespace, query parsing, lazy wiring
 
 - **Context:** Implementing `GET /api/search`, `GET /api/patterns` and `POST /api/patterns` (plan steps 2–3) required settling how whitespace and repeated query parameters are treated, how the search result order is made deterministic, how non-object bodies reach `POST /api/patterns`, and how the Postgres repository stays safe to import without `DATABASE_URL`.

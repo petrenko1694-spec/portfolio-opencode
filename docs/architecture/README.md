@@ -8,9 +8,9 @@ These docs record **how** the application is built and **why**. Keep them short 
 - `frontend.md` — frontend structure and rules.
 - `decisions.md` — the decision log.
 
-## Provided infrastructure
+## Current implementation
 
-The starter contains infrastructure only, with no product features.
+The MVP is being implemented in slices. The API currently supports version, search, and pattern list/create endpoints; the frontend has hash navigation, Solver search and save-to-deck interactions, while Deck, Practice, and Stats are still placeholders. See `backend.md`, `frontend.md`, and `docs/requirements.md` for implemented and remaining scope.
 
 | Part | Location | Technology |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ The starter contains infrastructure only, with no product features.
 ## Libraries
 
 - Backend (`apps/api`): Express 5, TypeScript and `pg` for Neon Postgres. No ORM (plain SQL with numbered migrations), no validation library, no config library; local scripts use Node's `--env-file-if-exists`.
-- Frontend (`apps/web`): React 19 and React DOM with Tailwind CSS 4. No router, state-management, form, validation or UI component library; views use the URL hash and native `<dialog>`.
+- Frontend (`apps/web`): React 19 and React DOM with Tailwind CSS 4. No router, state-management, form, validation or UI component library; navigation uses the URL hash. Native `<dialog>` is reserved for the planned Deck delete confirmation.
 - Shared types: none; `apps/web/src/api.ts` mirrors the API types manually.
 - Folder layouts and rules: `backend.md`, `frontend.md`, `data-model.md`.
 

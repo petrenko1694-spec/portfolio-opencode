@@ -1,31 +1,50 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.tsx';
 
-describe('App', () => {
-  it('shows the backend version when the API responds', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ name: 'api', version: '1.2.3' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
+function patternsResponse() {
+  return new Response(JSON.stringify({ patterns: [] }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('App navigation', () => {
+  it('uses Solver as the default and marks the active navigation link', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(patternsResponse()));
+    window.location.hash = '';
 
     render(<App />);
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/welcome/i);
-    expect(screen.getByRole('status')).toHaveTextContent('Connecting to the API…');
-    expect(await screen.findByText('Connected to api v1.2.3')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith('/api/version', expect.anything());
+    expect(screen.getByRole('heading', { level: 1, name: 'Solver' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Solver' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Deck' })).not.toHaveAttribute('aria-current');
+    await screen.findByText('Enter a mask, a letter pool, or both.');
   });
 
-  it('shows an error message when the API cannot be reached', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  it('opens the hash view and follows later hash changes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(patternsResponse()));
+    window.location.hash = '#deck';
 
     render(<App />);
 
-    expect(await screen.findByText('Cannot reach the API')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Failed to fetch');
+    expect(screen.getByRole('heading', { level: 1, name: 'Deck' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Deck' })).toHaveAttribute('aria-current', 'page');
+
+    window.location.hash = '#practice';
+    fireEvent(window, new HashChangeEvent('hashchange'));
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Practice' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Practice' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('opens Solver for an unknown hash', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(patternsResponse()));
+    window.location.hash = '#not-a-view';
+
+    render(<App />);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Solver' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Solver' })).toHaveAttribute('aria-current', 'page');
   });
 });

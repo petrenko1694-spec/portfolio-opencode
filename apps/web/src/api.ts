@@ -1,17 +1,105 @@
-// Functions that call the backend live here. Add new API calls next to this one.
-
 export interface VersionInfo {
   name: string;
   version: string;
 }
 
-export async function fetchVersion(signal?: AbortSignal): Promise<VersionInfo> {
-  // A relative URL: in development Vite forwards /api/* to the Express server.
-  const response = await fetch('/api/version', { signal });
+export interface WordPattern {
+  id: number;
+  word: string;
+  length: number;
+  clueNote: string | null;
+  tag: string | null;
+  createdAt: string;
+}
 
-  if (!response.ok) {
-    throw new Error(`Request failed with status ${response.status}`);
+export interface SearchQuery {
+  mask: string;
+  letters: string;
+}
+
+export interface SearchResponse {
+  words: string[];
+  truncated: boolean;
+}
+
+export interface PatternsResponse {
+  patterns: WordPattern[];
+}
+
+export interface SavePatternInput {
+  word: string;
+  clueNote: string | null;
+  tag: string | null;
+}
+
+export interface SavePatternResponse {
+  pattern: WordPattern;
+}
+
+interface ApiErrorResponse {
+  error?: {
+    code?: unknown;
+    message?: unknown;
+  };
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  let body: unknown;
+
+  try {
+    body = await response.json();
+  } catch {
+    body = undefined;
   }
 
-  return (await response.json()) as VersionInfo;
+  if (!response.ok) {
+    const errorBody = body as ApiErrorResponse | undefined;
+    const code = errorBody?.error?.code;
+    const message = errorBody?.error?.message;
+
+    throw new ApiError(
+      response.status,
+      typeof code === 'string' ? code : 'request_failed',
+      typeof message === 'string' ? message : `Request failed with status ${response.status}.`,
+    );
+  }
+
+  return body as T;
+}
+
+export function fetchVersion(signal?: AbortSignal): Promise<VersionInfo> {
+  return request<VersionInfo>('/api/version', { signal });
+}
+
+export function searchWords(query: SearchQuery, signal?: AbortSignal): Promise<SearchResponse> {
+  const params = new URLSearchParams();
+  if (query.mask) params.set('mask', query.mask);
+  if (query.letters) params.set('letters', query.letters);
+
+  return request<SearchResponse>(`/api/search?${params.toString()}`, { signal });
+}
+
+export function fetchPatterns(signal?: AbortSignal): Promise<PatternsResponse> {
+  return request<PatternsResponse>('/api/patterns', { signal });
+}
+
+export function savePattern(input: SavePatternInput): Promise<SavePatternResponse> {
+  return request<SavePatternResponse>('/api/patterns', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
 }

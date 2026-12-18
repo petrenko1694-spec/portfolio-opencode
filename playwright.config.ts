@@ -14,7 +14,8 @@ const webPort = Number(process.env.WEB_PORT) || 5173;
 // https://playwright.dev/docs/test-configuration
 export default defineConfig({
   testDir: './e2e',
-  fullyParallel: true,
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: isCI,
   retries: isCI ? 2 : 0,
   reporter: [['list'], ['html', { open: 'never' }]],
@@ -23,8 +24,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  // Playwright starts both apps before the tests and stops them afterwards.
-  // Never reuse a dev server or touch the development database.
+  // Playwright starts the API with the test database; only the local web server may be reused.
   webServer: [
     {
       command: 'npm run dev -w apps/api',
@@ -35,7 +35,7 @@ export default defineConfig({
     {
       command: 'npm run dev -w apps/web',
       url: `http://localhost:${webPort}`,
-      reuseExistingServer: false,
+      reuseExistingServer: !isCI,
     },
   ],
 });

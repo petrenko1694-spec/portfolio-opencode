@@ -8,14 +8,18 @@ Practical instructions for running, testing and debugging the project.
 .
 ├── apps/
 │   ├── api/                    Express backend
-│   │   ├── src/server.ts       the whole API (exports `app`)
+│   │   ├── src/server.ts       API entry (exports `app`)
+│   │   ├── src/app.ts          Express app and route wiring
+│   │   ├── src/routes/         version, search, and pattern routes
+│   │   ├── src/repositories/   Postgres patterns repository
 │   │   ├── src/server.test.ts  API tests (Vitest + Supertest)
 │   │   ├── tsconfig.json       type checking (source + tests)
 │   │   ├── tsconfig.build.json production build (src → dist)
 │   │   └── eslint.config.js
 │   └── web/                    React frontend
-│       ├── src/App.tsx         starter page
-│       ├── src/api.ts          functions that call the backend
+│       ├── src/App.tsx         hash navigation and app shell
+│       ├── src/views/SolverPage.tsx search and save-to-deck UI
+│       ├── src/api.ts          typed functions that call the backend
 │       ├── src/App.test.tsx    component tests (Vitest + React Testing Library)
 │       ├── src/test/setup.ts   test setup (jest-dom matchers, cleanup)
 │       ├── vite.config.ts      Vite, /api proxy and Vitest settings
@@ -84,10 +88,10 @@ npm start
 
 ## How the frontend talks to the backend
 
-1. The React code calls `fetch('/api/version')` with a relative URL.
-2. The request goes to the Vite dev server on port 5173.
+1. Frontend endpoint functions in `apps/web/src/api.ts` use the shared `request<T>()` helper to call relative URLs such as `/api/search` and `/api/patterns`.
+2. In development, the request goes to the Vite dev server on port 5173.
 3. Vite's proxy (`server.proxy` in `apps/web/vite.config.ts`) forwards everything under `/api` to `http://localhost:3001`.
-4. Express answers and Vite passes the response back to the browser.
+4. Express validates and handles the request; Vite passes the JSON response back to the browser.
 
 Because the browser only talks to one origin, you do not need CORS. **Rule:** every backend route must start with `/api`.
 
@@ -139,7 +143,7 @@ npm run test:e2e:install   # once: downloads Chromium
 npm run test:e2e
 ```
 
-- `playwright.config.ts` starts the API and the frontend automatically and stops them afterwards. If `npm run dev` is already running, Playwright reuses those servers.
+- `playwright.config.ts` starts the API and frontend automatically and stops servers it started. The API server is never reused and always receives `TEST_DATABASE_URL` as `DATABASE_URL`; locally the web server may be reused, but CI starts a fresh one. E2E tests run serialized with one worker because they share the test database.
 - On Linux you may also need system libraries: `npx playwright install --with-deps chromium`.
 - After a run, open the HTML report with `npx playwright show-report`. Failed tests keep a trace (`test-results/`) that you can open in the report.
 - Debug interactively: `npx playwright test --ui` or `npx playwright test --headed`.
@@ -176,12 +180,12 @@ Errors such as `EADDRINUSE: address already in use :::3001` or `Port 5173 is alr
   ```
   PowerShell: `$env:API_PORT=4001; $env:WEB_PORT=5174; npm run dev`
 
-### The page says "Cannot reach the API"
+### Solver search fails or saved markers are missing
 
 - Is the backend running? Look for `[api] API server listening on http://localhost:3001` in the terminal. Start everything with `npm run dev`, not only the frontend.
-- Open http://localhost:3001/api/version directly. If it fails, the problem is in the backend: read the `[api]` output.
-- If the backend works but the page does not, check that your route starts with `/api` and that the frontend uses a relative URL (`/api/...`, not `http://localhost:3001/...`).
-- Open the browser DevTools → Network tab and inspect the failing request (status code and response).
+- Open http://localhost:3001/api/version directly. If it fails, read the `[api]` output.
+- If the API is reachable, check the browser DevTools → Network tab for `/api/search` or `/api/patterns`, including the status and JSON error response. In development, the browser uses Vite's `/api` proxy; frontend URLs should remain relative (`/api/...`).
+- If `/api/patterns` fails, the Solver still allows searching, but cannot mark already-saved results until the deck request succeeds.
 
 ### Changes do not appear
 
@@ -199,7 +203,7 @@ Errors such as `EADDRINUSE: address already in use :::3001` or `Port 5173 is alr
 
 - `Executable doesn't exist` → run `npm run test:e2e:install`.
 - `Timed out waiting ... from config.webServer` → a server did not start. Run `npm run dev` and read the errors, and check that no other project is using ports 3001/5173.
-- Tests run against the wrong application → another project's server is running on the same port and Playwright reused it. Stop it, or use different ports (see above).
+- Tests run against unexpected frontend code locally → Playwright may reuse the Vite server on the web port; stop that server or use another `WEB_PORT`. The API server is always started fresh and uses the test database.
 
 ### Type or lint errors
 
