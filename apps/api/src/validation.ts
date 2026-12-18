@@ -34,6 +34,7 @@ const MASK_CHARACTERS = /^[A-Za-z_]*$/;
 const LETTER_POOL_CHARACTERS = /^[A-Za-z]*$/;
 const WORD_CHARACTERS = /^[A-Za-z]{2,15}$/;
 const TAG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const PATTERN_ID = /^[1-9]\d*$/;
 
 function success<T>(value: T): ValidationSuccess<T> {
   return { ok: true, value };
@@ -144,6 +145,20 @@ function normalizeTag(value: unknown): ValidationResult<string | null> {
   }
 
   return success(tag);
+}
+
+// A path id stays a decimal string so even values beyond JavaScript's safe integer range
+// can be passed to Postgres and treated as a missing int4 row instead of being rounded.
+export function validatePatternId(value: unknown): ValidationResult<string> {
+  if (
+    typeof value !== 'string' ||
+    !PATTERN_ID.test(value) ||
+    PATTERN_ID.exec(value)?.[0] !== value
+  ) {
+    return failure('invalid_request', 'Pattern id must be a positive decimal integer.');
+  }
+
+  return success(value);
 }
 
 // Checks word, then clueNote, then tag; the first failure decides the error code.

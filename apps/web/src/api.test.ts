@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, fetchPatterns, savePattern, searchWords } from './api.ts';
+import { ApiError, deletePattern, fetchPatterns, savePattern, searchWords } from './api.ts';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -51,6 +51,32 @@ describe('API client', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ word: 'SLATE', clueNote: null, tag: null }),
     });
+  });
+
+  it('deletes a pattern with a bodyless 204 response without parsing JSON', async () => {
+    const json = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue({ status: 204, ok: true, json });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(deletePattern(12)).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/patterns/12', { method: 'DELETE' });
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it('preserves API errors for delete requests', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ error: { code: 'pattern_not_found', message: 'Not found' } }, 404));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(deletePattern(12)).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 404,
+      code: 'pattern_not_found',
+      message: 'Not found',
+    });
+    expect(fetchMock).toHaveBeenCalledWith('/api/patterns/12', { method: 'DELETE' });
   });
 
   it('throws an ApiError with the status and API error details', async () => {

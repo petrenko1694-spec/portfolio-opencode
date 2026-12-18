@@ -59,10 +59,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   let body: unknown;
 
-  try {
-    body = await response.json();
-  } catch {
-    body = undefined;
+  if (response.status !== 204) {
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
   }
 
   if (!response.ok) {
@@ -102,4 +104,8 @@ export function savePattern(input: SavePatternInput): Promise<SavePatternRespons
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+}
+
+export function deletePattern(id: number): Promise<void> {
+  return request<void>(`/api/patterns/${id}`, { method: 'DELETE' });
 }

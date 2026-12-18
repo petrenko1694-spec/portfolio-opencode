@@ -323,6 +323,7 @@ export default function SolverPage() {
                           className={inputClassName}
                         />
                       </div>
+                      {saving && <span role="status" className="sr-only">Saving…</span>}
                       {saveFeedback && (
                         <StatusMessage
                           role={saveFeedback.role}

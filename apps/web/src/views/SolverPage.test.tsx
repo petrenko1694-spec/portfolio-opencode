@@ -275,7 +275,44 @@ describe('SolverPage', () => {
     expect(within(form).getByRole('textbox', { name: 'Tag' })).toHaveValue('not a tag');
   });
 
-  it('shows a helpful generic save error without losing form values', async () => {
+  it('keeps form values and allows retry after an unexpected save error', async () => {
+    let saveCount = 0;
+    const fetchMock = await showSearchResult(
+      createFetchMock({
+        save: async () =>
+          saveCount++ === 0
+            ? jsonResponse({ error: { code: 'internal_error', message: 'Unavailable' } }, 500)
+            : jsonResponse({ pattern: savedPattern }, 201),
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save to Deck' }));
+    const form = screen.getByRole('form', { name: 'Save SLATE to your deck' });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Clue Note' }), {
+      target: { value: 'A hint' },
+    });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Tag' }), {
+      target: { value: 'crosswordese' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Could not save the word.');
+    expect(within(form).getByRole('textbox', { name: 'Clue Note' })).toHaveValue('A hint');
+    expect(within(form).getByRole('textbox', { name: 'Tag' })).toHaveValue('crosswordese');
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Saved to your deck.')).toBeInTheDocument();
+    const postBodies = fetchMock.mock.calls
+      .filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(postBodies).toEqual([
+      { word: 'SLATE', clueNote: 'A hint', tag: 'crosswordese' },
+      { word: 'SLATE', clueNote: 'A hint', tag: 'crosswordese' },
+    ]);
+  });
+
+  it('shows the generic save error when the network request rejects', async () => {
     await showSearchResult(
       createFetchMock({ save: async () => Promise.reject(new TypeError('Network unavailable')) }),
     );
@@ -288,6 +325,7 @@ describe('SolverPage', () => {
 
     expect(await within(form).findByRole('alert')).toHaveTextContent('Could not save the word.');
     expect(within(form).getByRole('textbox', { name: 'Clue Note' })).toHaveValue('A hint');
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('marks a duplicate as saved, keeps the form open, and disables its save controls', async () => {
@@ -368,6 +406,7 @@ describe('SolverPage', () => {
     fireEvent.submit(form);
     expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toHaveLength(1);
     expect(within(form).getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    expect(within(form).getByRole('status')).toHaveTextContent('Saving…');
     saveRequest.resolve(jsonResponse({ pattern: savedPattern }, 201));
     expect(await screen.findByText('Saved to your deck.')).toBeInTheDocument();
   });

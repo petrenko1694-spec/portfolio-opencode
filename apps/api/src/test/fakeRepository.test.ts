@@ -56,6 +56,35 @@ describe('createFakeRepository', () => {
     expect(patterns.map((pattern) => pattern.word)).toEqual(['EAT', 'AT', 'ABLE']);
   });
 
+  it('deletes a pattern and cascades to its attempts, returning false when it is already gone', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [
+        {
+          id: 1,
+          word: 'AT',
+          length: 2,
+          clueNote: null,
+          tag: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          id: 2,
+          word: 'EAT',
+          length: 3,
+          clueNote: null,
+          tag: null,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      ],
+      initialAttempts: [{ patternId: 1 }, { patternId: 2 }, { patternId: 1 }],
+    });
+
+    await expect(repository.deletePattern('1')).resolves.toBe(true);
+    await expect(repository.deletePattern('1')).resolves.toBe(false);
+    expect((await repository.listPatterns()).map(({ id }) => id)).toEqual([2]);
+    await expect(repository.listAttempts()).resolves.toEqual([{ patternId: 2 }]);
+  });
+
   it('keeps initial patterns and continues ids after the highest one', async () => {
     const repository = createFakeRepository({
       initialPatterns: [

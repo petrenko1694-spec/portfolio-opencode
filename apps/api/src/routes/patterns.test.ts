@@ -17,6 +17,9 @@ function createFailingRepository(): Repository {
     async createPattern() {
       throw new Error('database unavailable');
     },
+    async deletePattern() {
+      throw new Error('database unavailable');
+    },
   };
 }
 
@@ -180,6 +183,20 @@ describe('POST /api/patterns', () => {
     expect(deck.body.patterns).toHaveLength(1);
   });
 
+  it('returns one created response and one duplicate response for concurrent saves', async () => {
+    const api = createTestApi();
+
+    const responses = await Promise.all([
+      request(api).post('/api/patterns').send({ word: 'SLATE' }),
+      request(api).post('/api/patterns').send({ word: 'slate' }),
+    ]);
+    const deck = await request(api).get('/api/patterns');
+
+    expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect(responses.find(({ status }) => status === 409)?.body.error.code).toBe('duplicate_word');
+    expect(deck.body.patterns).toHaveLength(1);
+  });
+
   it('returns 400 invalid_word for missing, non-string or malformed words', async () => {
     const api = createTestApi();
     const bodies: object[] = [
@@ -298,7 +315,7 @@ describe('POST /api/patterns', () => {
 
   it('returns 400 invalid_request for a body that is not a JSON object', async () => {
     const api = createTestApi();
-    const bodies = ['[]', '"SLATE"', 'null', '42'];
+    const bodies = ['[]', '[1]', '["SLATE"]', '"SLATE"', 'null', '42'];
 
     for (const body of bodies) {
       const response = await request(api)
@@ -312,6 +329,15 @@ describe('POST /api/patterns', () => {
 
   it('returns 400 invalid_request when there is no body at all', async () => {
     const response = await request(createTestApi()).post('/api/patterns');
+
+    expectError(response, 400, 'invalid_request');
+  });
+
+  it('returns 400 invalid_request when the body has a non-JSON content type', async () => {
+    const response = await request(createTestApi())
+      .post('/api/patterns')
+      .set('Content-Type', 'text/plain')
+      .send('{"word":"AT"}');
 
     expectError(response, 400, 'invalid_request');
   });
@@ -335,6 +361,48 @@ describe('POST /api/patterns', () => {
     )
       .post('/api/patterns')
       .send({ word: 'SLATE' });
+
+    expectError(response, 500, 'internal_error');
+  });
+});
+
+describe('DELETE /api/patterns/:id', () => {
+  it('deletes a saved pattern and returns an empty 204 response', async () => {
+    const api = createTestApi({ initialPatterns: [pattern({ id: 1, word: 'AT' })] });
+
+    const response = await request(api).delete('/api/patterns/1');
+
+    expect(response.status).toBe(204);
+    expect(response.text).toBe('');
+    expect((await request(api).get('/api/patterns')).body.patterns).toEqual([]);
+  });
+
+  it('returns 400 invalid_request for malformed IDs', async () => {
+    const api = createTestApi();
+
+    for (const id of ['0', '01', '-1', '+1', '1.0', ' 1', '1abc']) {
+      expectError(await request(api).delete(`/api/patterns/${id}`), 400, 'invalid_request');
+    }
+  });
+
+  it('returns 404 pattern_not_found when the ID does not exist', async () => {
+    const response = await request(createTestApi()).delete('/api/patterns/1');
+
+    expectError(response, 404, 'pattern_not_found');
+  });
+
+  it('returns 404 pattern_not_found for a valid decimal ID above the int4 range', async () => {
+    const response = await request(createTestApi()).delete('/api/patterns/2147483648');
+
+    expectError(response, 404, 'pattern_not_found');
+  });
+
+  it('returns 500 internal_error when the repository fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const response = await request(
+      createApp({ repository: createFailingRepository(), dictionaryWords }),
+    ).delete('/api/patterns/1');
 
     expectError(response, 500, 'internal_error');
   });

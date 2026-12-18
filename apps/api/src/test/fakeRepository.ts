@@ -1,7 +1,12 @@
 import type { NewWordPattern, Repository, WordPattern } from '../repositories/types.ts';
 
+export interface FakeAttemptReference {
+  patternId: number;
+}
+
 export interface FakeRepositoryOptions {
   initialPatterns?: readonly WordPattern[];
+  initialAttempts?: readonly FakeAttemptReference[];
   // Injectable so tests can control createdAt and therefore the newest-first order.
   clock?: () => Date;
 }
@@ -15,10 +20,13 @@ function newestFirst(a: WordPattern, b: WordPattern): number {
   return byCreatedAt !== 0 ? byCreatedAt : b.id - a.id;
 }
 
-// In-memory Repository that mirrors the unique `word` constraint of the real table.
-export function createFakeRepository(options: FakeRepositoryOptions = {}): Repository {
+// In-memory Repository that mirrors the `word` constraint, ordering and attempt cascade.
+export function createFakeRepository(
+  options: FakeRepositoryOptions = {},
+): Repository & { listAttempts(): Promise<FakeAttemptReference[]> } {
   const clock = options.clock ?? (() => new Date());
   const patterns = (options.initialPatterns ?? []).map(copyPattern);
+  const attempts = (options.initialAttempts ?? []).map((attempt) => ({ ...attempt }));
   let nextId = patterns.reduce((max, pattern) => Math.max(max, pattern.id), 0) + 1;
 
   return {
@@ -42,6 +50,21 @@ export function createFakeRepository(options: FakeRepositoryOptions = {}): Repos
       nextId += 1;
       patterns.push(pattern);
       return copyPattern(pattern);
+    },
+
+    async deletePattern(id: string) {
+      const index = patterns.findIndex((pattern) => String(pattern.id) === id);
+      if (index === -1) return false;
+
+      const [deleted] = patterns.splice(index, 1);
+      for (let attemptIndex = attempts.length - 1; attemptIndex >= 0; attemptIndex -= 1) {
+        if (attempts[attemptIndex].patternId === deleted.id) attempts.splice(attemptIndex, 1);
+      }
+      return true;
+    },
+
+    async listAttempts() {
+      return attempts.map((attempt) => ({ ...attempt }));
     },
   };
 }

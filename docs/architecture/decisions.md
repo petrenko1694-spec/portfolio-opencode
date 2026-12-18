@@ -21,6 +21,13 @@ Also keep the API endpoints table in `backend.md` up to date.
 
 ## Decision log
 
+### 2026-12-18 — Story 2 Deck deletion API and view
+
+- **Context:** The Deck needs to list persisted `WordPattern`s and delete one with confirmation while preserving the API's error, accessibility, and focus contracts.
+- **Decision:** Add `DELETE /api/patterns/:id`; validate the path using `/^[1-9]\d*$/` and retain it as a decimal string to avoid JavaScript number rounding. The patterns repository returns whether a row was deleted, maps PostgreSQL `22003` (outside `int4`) to not-found, and relies on the existing foreign-key cascade for `SolveAttempt`s. The frontend client treats `204` as bodyless. `DeckPage` fetches on view mount, keeps request state local, uses a native `<dialog>`, and moves focus to the next row, the preceding row if the deleted row was last, or the empty state. A Playwright test exercises the flow with the unseeded `ABLE` word on the isolated test database.
+- **Alternatives:** Add a router/state library or shared request hook — rejected because the hash views and local asynchronous state remain small; parse the path ID as a JavaScript number — rejected because large IDs can lose precision; add a separate attempt deletion query — rejected because the existing foreign key cascades.
+- **Consequences:** Deck management uses the existing Postgres schema and adds no dependency or migration. The delete route, Deck UI, and their unit/browser tests follow the existing request and response conventions. Mutating e2e tests remain serialized and use only the reset test database.
+
 ### 2026-12-18 — Story 1 Playwright isolation and Solver-to-Postgres flow
 
 - **Context:** Plan step 7 adds a real-browser check for the Solver and save flow. The tests share a single TEST_DATABASE_URL, and saving a WordPattern mutates it. Reusing an API server could also accidentally route requests to a development database.

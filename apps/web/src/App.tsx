@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import SolverPage from './views/SolverPage.tsx';
+import DeckPage from './views/DeckPage.tsx';
 import { navigation, parseViewHash, type ViewName } from './lib/route.ts';
 
 function PlaceholderPage({ view }: { view: Exclude<ViewName, 'solver'> }) {
@@ -48,7 +49,13 @@ export default function App() {
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
-        {activeView === 'solver' ? <SolverPage /> : <PlaceholderPage view={activeView} />}
+        {activeView === 'solver' ? (
+          <SolverPage />
+        ) : activeView === 'deck' ? (
+          <DeckPage />
+        ) : (
+          <PlaceholderPage view={activeView} />
+        )}
       </main>
     </div>
   );
