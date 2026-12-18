@@ -105,7 +105,10 @@ Run from the repository root.
 | `npm run lint` | Run ESLint in both apps |
 | `npm run typecheck` | Run TypeScript checks in both apps and `e2e/` |
 | `npm run test` | Run Vitest unit tests in both apps |
-| `npm run test:e2e` | Run Playwright end-to-end tests |
+| `npm run test:db` | Run real-Postgres tests (requires `TEST_DATABASE_URL`) |
+| `npm run db:seed` | Apply migrations if needed and seed the Starter Pack once |
+| `npm run db:reset` | Drop all app tables on the test database (`TEST_DATABASE_URL`) |
+| `npm run test:e2e` | Reset the test database and run Playwright end-to-end tests |
 | `npm run test:e2e:install` | Download the Chromium browser for Playwright (once) |
 | `npm run verify` | lint + typecheck + test + build |
 

@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
+import { closePool, getPool, safeErrorMessage } from './db/pool.ts';
+import { initializeDatabase } from './db/seed.ts';
 
 interface PackageInfo {
   name: string;
@@ -41,23 +43,41 @@ export function serveFrontend(target: Express, distDir: string) {
 
 // Start the HTTP server only when this file is run directly
 // (`npm run dev` / `npm start`), not when it is imported by tests.
-if (import.meta.main) {
+async function startServer() {
   // Hosting platforms usually pass the port in PORT. Locally API_PORT or 3001 is used.
   const port = Number(process.env.PORT) || Number(process.env.API_PORT) || 3001;
 
-  // Serve the frontend only from the production build (`npm run build`, then `npm start`
-  // runs dist/server.js). `npm run dev` runs src/server.ts and leaves the frontend to Vite.
-  const runningBuild = path.basename(path.dirname(fileURLToPath(import.meta.url))) === 'dist';
-  const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
-  if (runningBuild && existsSync(path.join(webDist, 'index.html'))) {
-    serveFrontend(app, webDist);
-    console.log(`Serving the frontend from ${webDist}`);
+  try {
+    await initializeDatabase(getPool());
+
+    // Serve the frontend only from the production build (`npm run build`, then `npm start`
+    // runs dist/server.js). `npm run dev` runs src/server.ts and leaves the frontend to Vite.
+    const runningBuild = path.basename(path.dirname(fileURLToPath(import.meta.url))) === 'dist';
+    const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
+    if (runningBuild && existsSync(path.join(webDist, 'index.html'))) {
+      serveFrontend(app, webDist);
+      console.log(`Serving the frontend from ${webDist}`);
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const server = app.listen(port, (error?: Error) => {
+        // Express 5 reports startup problems here, for example "port already in use".
+        if (error) {
+          reject(error);
+          return;
+        }
+        console.log(`API server listening on http://localhost:${port}`);
+        resolve();
+      });
+      server.once('error', reject);
+    });
+  } catch (error) {
+    console.error(safeErrorMessage(error));
+    process.exitCode = 1;
+    await closePool().catch(() => undefined);
   }
+}
 
-  app.listen(port, (error) => {
-    // Express 5 reports startup problems here, for example "port already in use".
-    if (error) throw error;
-
-    console.log(`API server listening on http://localhost:${port}`);
-  });
+if (import.meta.main) {
+  await startServer();
 }
