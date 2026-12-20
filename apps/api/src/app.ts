@@ -1,6 +1,8 @@
 import express, { type Express } from 'express';
 import { errorHandler } from './errors.ts';
 import type { Repository } from './repositories/types.ts';
+import { createAttemptsRouter } from './routes/attempts.ts';
+import { createDrillRouter } from './routes/drill.ts';
 import { createPatternsRouter } from './routes/patterns.ts';
 import { createSearchRouter } from './routes/search.ts';
 import { versionRouter } from './routes/version.ts';
@@ -20,6 +22,8 @@ export function createApp({ repository, dictionaryWords }: CreateAppOptions): Ex
   app.use('/api', versionRouter);
   app.use('/api', createSearchRouter(dictionaryWords));
   app.use('/api', createPatternsRouter(repository));
+  app.use('/api', createDrillRouter(repository));
+  app.use('/api', createAttemptsRouter(repository));
 
   // Every unknown /api route returns the documented JSON 404 instead of Express's HTML page.
   app.use('/api', (request, response) => {

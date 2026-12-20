@@ -1,0 +1,152 @@
+import { expect, test, type Page } from '@playwright/test';
+
+interface SavedPattern {
+  word: string;
+  clueNote: string | null;
+  tag: string | null;
+}
+
+function apiUrl(page: Page, path: string) {
+  return new URL(path, page.url()).toString();
+}
+
+async function getDeck(page: Page): Promise<SavedPattern[]> {
+  const response = await page.request.get(apiUrl(page, '/api/patterns'));
+  expect(response.status()).toBe(200);
+  const body = (await response.json()) as { patterns: SavedPattern[] };
+  return body.patterns;
+}
+
+async function clearDeck(page: Page) {
+  const response = await page.request.get(apiUrl(page, '/api/patterns'));
+  const body = (await response.json()) as { patterns: Array<{ id: number }> };
+  for (const { id } of body.patterns) {
+    const deleted = await page.request.delete(apiUrl(page, `/api/patterns/${id}`));
+    expect(deleted.status()).toBe(204);
+  }
+}
+
+async function restoreDeck(page: Page, snapshot: SavedPattern[]) {
+  await clearDeck(page);
+  for (const pattern of snapshot) {
+    const response = await page.request.post(apiUrl(page, '/api/patterns'), { data: pattern });
+    expect(response.status()).toBe(201);
+  }
+}
+
+async function installWords(page: Page, words: string[]) {
+  await clearDeck(page);
+  for (const word of words) {
+    const response = await page.request.post(apiUrl(page, '/api/patterns'), {
+      data: { word, clueNote: null, tag: null },
+    });
+    expect(response.status()).toBe(201);
+  }
+}
+
+async function answerFiveQuestions(page: Page, wordsByLength: Map<number, string>) {
+  for (let index = 0; index < 5; index += 1) {
+    await expect(page.getByRole('heading', { name: `Question ${index + 1} of 5` })).toBeVisible();
+    const prompt = await page
+      .locator('section[aria-labelledby="practice-question-heading"] > p')
+      .nth(1)
+      .innerText();
+    const length = prompt.trim().split(/\s+/).length;
+    const answer = wordsByLength.get(length);
+    expect(answer).toBeDefined();
+
+    const attemptResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/attempts' && response.request().method() === 'POST';
+    });
+    await page.getByRole('textbox', { name: 'Your answer' }).fill(answer!);
+    await page.getByRole('button', { name: 'Submit answer' }).click();
+    expect((await attemptResponse).status()).toBe(201);
+
+    if (index < 4) {
+      await page.getByRole('button', { name: 'Next' }).click();
+    }
+  }
+}
+
+test('Practice tops up a short deck, loses the temporary session on reload, and retains added words', async ({
+  page,
+}) => {
+  await page.goto('/#practice');
+  const snapshot = await getDeck(page);
+
+  try {
+    await clearDeck(page);
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith('/api/')) {
+        requests.push(`${request.method()} ${url.pathname}`);
+      }
+    });
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Start Practice Drill' }).click();
+    await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
+    expect(requests).toEqual([
+      'GET /api/patterns',
+      'POST /api/drill/top-up',
+      'GET /api/patterns',
+    ]);
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Start Practice Drill' })).toBeVisible();
+    await page.getByRole('link', { name: 'Deck' }).click();
+    await expect(page.getByRole('listitem')).toHaveCount(5);
+  } finally {
+    await restoreDeck(page, snapshot);
+  }
+});
+
+test('Practice records five answers, summarizes, can restart, and returns to the Deck', async ({ page }) => {
+  await page.goto('/#practice');
+  const snapshot = await getDeck(page);
+  const words = ['QX', 'QXZ', 'QXZA', 'QXZAB', 'QXZABC'];
+  const wordsByLength = new Map(words.map((word) => [word.length, word]));
+
+  try {
+    await installWords(page, words);
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith('/api/')) {
+        requests.push(`${request.method()} ${url.pathname}`);
+      }
+    });
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Start Practice Drill' }).click();
+    await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
+    expect(requests).toEqual(['GET /api/patterns']);
+
+    await answerFiveQuestions(page, wordsByLength);
+    await expect(page.getByRole('status')).toContainText('You got 5 of 5 correct.');
+    await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Back to Deck' })).toHaveAttribute('href', '#deck');
+
+    await page.getByRole('link', { name: 'Back to Deck' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Deck' })).toBeVisible();
+    await expect(page.getByRole('listitem')).toHaveCount(5);
+
+    await page.getByRole('link', { name: 'Practice' }).click();
+    await page.getByRole('button', { name: 'Start Practice Drill' }).click();
+    await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
+    await answerFiveQuestions(page, wordsByLength);
+    await expect(page.getByRole('status')).toContainText('You got 5 of 5 correct.');
+
+    const beforeRestart = requests.filter((request) => request === 'GET /api/patterns').length;
+    await page.getByRole('button', { name: 'Practice again' }).click();
+    await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
+    expect(requests.filter((request) => request === 'GET /api/patterns')).toHaveLength(beforeRestart + 1);
+    expect(requests.filter((request) => request === 'POST /api/drill/top-up')).toHaveLength(0);
+    await page.getByRole('link', { name: 'Leave drill' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Deck' })).toBeVisible();
+  } finally {
+    await restoreDeck(page, snapshot);
+  }
+});

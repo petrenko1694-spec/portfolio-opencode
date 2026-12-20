@@ -36,6 +36,17 @@ describe('App navigation', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Practice' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Practice' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Start Practice Drill' })).toBeInTheDocument();
+  });
+
+  it('keeps Stats as the only placeholder view', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(patternsResponse()));
+    window.location.hash = '#stats';
+
+    render(<App />);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Stats' })).toBeInTheDocument();
+    expect(screen.getByText('This view is coming soon.')).toBeInTheDocument();
   });
 
   it('opens Solver for an unknown hash', () => {

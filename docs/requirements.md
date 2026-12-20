@@ -120,29 +120,31 @@ The checks below are the test contract for the MVP. Every request and response i
 
 ### 5.4 Story 3 — Run a Practice Drill
 
-* Given the deck has at least five saved words, when the Player activates **Start Practice Drill**, then the `Drill Session` has exactly five distinct questions chosen at random from the deck; each uses a Drill Mode chosen at random; the RNG is injected so tests repeat a fixed sequence.
-* Given the deck has 1–4 saved words, when the Player activates **Start Practice Drill**, then the client calls `POST /api/drill/top-up` before showing questions; the API inserts missing Starter Pack words from `data/seed.json` in file order, skipping words already in the deck, in one transaction, until the deck has five words or the pack has no unused entries; it returns `201 { added }`; the client then reloads `GET /api/patterns` and builds the session from the deck; no word appears twice.
-* Given the top-up request fails, then `Could not add Starter Pack words.` with **Retry** is shown, no drill starts, and no question is shown.
+* Given the deck has at least five saved words, when the Player activates **Start Practice Drill**, then the client calls `GET /api/patterns` only (no top-up request) and the `Drill Session` has exactly five distinct questions chosen at random from the deck; each uses a Drill Mode chosen at random; the RNG is injected so tests repeat a fixed sequence.
+* Given the deck has 1–4 saved words, when the Player activates **Start Practice Drill**, then the client calls `GET /api/patterns`, sees that the deck is short, calls `POST /api/drill/top-up`, then reloads `GET /api/patterns` and builds the session from the reloaded deck; the API inserts missing Starter Pack words from `data/seed.json` in file order, skipping words already in the deck, in one transaction, until the deck has five words or the pack has no unused entries; it returns `201 { added }` listing only the inserted `WordPattern`s in file order; no word appears twice.
+* Given the top-up request fails, then `Could not add Starter Pack words.` is shown as `role="alert"` with **Retry**, no drill starts, and no question is shown; **Retry** repeats the whole preparation chain from `GET /api/patterns`.
+* Given an initial or post-top-up deck load fails, then `Could not load the deck.` is shown as `role="alert"` with **Retry**, no drill starts, and no question is shown; **Retry** repeats the whole preparation chain from `GET /api/patterns`. While preparation is in flight, a loading status is shown and start controls are disabled; late responses from older preparation attempts are ignored.
 * Given two top-ups overlap, then no duplicate `WordPattern` is created and each response lists only the words it inserted.
 * Given the deck already has five or more words, then `POST /api/drill/top-up` inserts nothing and returns `201 { added: [] }`.
 * Given the top-up fails unexpectedly, then it returns `500 internal_error`, no rows are inserted, and the Practice Drill stays on the start screen.
 * Given the deck is empty, then five Starter Pack words are inserted and used; no confirmation is shown.
 * Given a Starter Pack word was previously deleted and is re-added, then it gets a new `id` and its deleted `SolveAttempt`s are not restored.
-* Given fewer than five eligible words can be assembled, then the drill does not start and `Not enough words to start a drill.` is shown.
+* Given fewer than five eligible words can be assembled after preparation, then the drill does not start and `Not enough words to start a drill.` is shown as `role="alert"` with **Start Practice Drill** available again.
 * Given a question is shown, then the prompt is uppercase letters and `_`, separated by single spaces, at most 60 characters, and contains exactly `length` positions when spaces are ignored.
 * Given Mask mode, then exactly `max(1, floor(length/2))` positions are `_`, the hidden positions are chosen with the injected RNG, at least one position is a fixed letter, and fixed letters match the word.
-* Given anagram mode, then the prompt contains every letter of the word, including duplicates, in a shuffled order that differs from the word; if no different order exists, Mask mode is used.
-* Given the answer is typed in any case and with spaces, when submitted, then spaces are ignored, the comparison is against the uppercase word, and `Correct.` is shown.
-* Given a wrong answer, then `Incorrect. The word is <WORD>.` is shown and the attempt is recorded with `solved: false`.
-* Given the input is empty or whitespace, then `Enter an answer.` is shown and no attempt is sent.
-* Given the prompt first renders, then the timer starts; submitting stops it; `solveTimeMs` is an integer clamped to 0–600000; time in a hidden tab still counts.
-* Given a valid submission, then `POST /api/attempts` is sent with a new `attemptId`, `patternId`, `solved`, `solveTimeMs`, `mode` and `prompt`; **Next** is disabled until the API confirms.
-* Given the attempt request fails, then `Could not save this attempt.` and **Retry** are shown; Retry resends the same `attemptId`; **Next** stays disabled.
-* Given the API returns `404 pattern_not_found`, then `This word was deleted.` is shown and the Player can leave the drill; the question is not recorded.
-* Given the attempt is saved, then **Next** is shown; after the fifth answer the summary shows `You got N of 5 correct.` with **Practice again** and **Back to Deck**, and no sixth question.
-* Given the Player activates **Leave drill**, then saved attempts remain, unanswered questions are not recorded, words added by a top-up stay in the deck, and the Deck is shown.
+* Given anagram mode, then the prompt contains every letter of the word, including duplicates, in a shuffled order that differs from the word; if no different order exists (all letters are identical), Mask mode is used; shuffling is bounded and never retries indefinitely, even when the injected RNG always produces the identity order.
+* Given the answer is typed in any case and with spaces or other whitespace, when submitted, then whitespace is ignored, the comparison is against the uppercase word, and `Correct.` is shown as `role="status"` immediately, before the attempt request completes.
+* Given a wrong answer, then `Incorrect. The word is <WORD>.` is shown as `role="status"` immediately and the attempt is recorded with `solved: false`.
+* Given the input is empty or whitespace, then `Enter an answer.` is shown as `role="alert"`, no attempt is sent, the timer continues, and the Player can submit again.
+* Given the prompt first renders, then the timer starts once for that question (using a monotonic clock) and is not reset by re-renders, empty submissions or save retries; the first valid submission stops and freezes it; `solveTimeMs` is an integer clamped to 0–600000; time in a hidden tab still counts.
+* Given a valid submission, then feedback is shown immediately, the answer input and submit control are disabled, the timer and a complete payload with a new `attemptId` are frozen on the first valid submit, and `POST /api/attempts` is sent with `attemptId`, `patternId`, `solved`, `solveTimeMs`, `mode` and `prompt`; **Next** is absent or disabled until the API confirms with `200` or `201`.
+* Given the attempt request fails for any reason other than `404 pattern_not_found`, then `Could not save this attempt.` is shown as `role="alert"` with **Retry**; Retry resends the identical frozen payload including the same `attemptId`; **Next** stays disabled until Retry succeeds.
+* Given the API returns `404 pattern_not_found`, then `This word was deleted.` is shown as `role="alert"`, no Retry, **Next** or summary is shown, the question is not recorded, and the Player can leave the drill.
+* Given the attempt is saved, then **Next** is shown for questions 1–4; after the fifth answer is confirmed, the question is replaced immediately by the summary `You got N of 5 correct.` shown as `role="status"`, with **Practice again** and **Back to Deck**, and no **Next** or sixth question is shown; **Practice again** runs the whole preparation chain again.
+* Given the Player activates **Leave drill** or **Back to Deck**, then saved attempts remain, unanswered questions are not recorded, words added by a top-up stay in the deck, and the Deck is shown (`#deck`).
 * Given the Player reloads mid-drill, then the session is lost and already saved attempts remain.
 * Given submit is double-clicked, then the button is disabled while in flight and the same `attemptId` prevents a duplicate.
+* Loading and neutral messages use `role="status"`; validation and request failures use `role="alert"`; correct/incorrect feedback uses `role="status"`.
 
 ### 5.5 Story 4 — Log attempts accurately
 
@@ -154,11 +156,13 @@ The checks below are the test contract for the MVP. Every request and response i
 * Given `solved` is missing or not a boolean, then `400 invalid_attempt`; the value is trusted from the client and stored as sent.
 * Given `solveTimeMs` is an integer from 0 through 600000, it is accepted; a negative, non-integer, or greater value returns `400 invalid_attempt`.
 * Given a new `attemptId` has a `patternId` that is a positive integer which does not exist, then `404 pattern_not_found`; a non-integer `patternId` returns `400 invalid_attempt`.
+* Given a new `attemptId` has a positive integer `patternId` above PostgreSQL's `int4` range, then the API treats it as unknown and returns `404 pattern_not_found` rather than `500 internal_error`, and no attempt is created.
 * Given `mode` is missing or not `mask` or `anagram`, or `prompt` is whitespace-only or longer than 60 characters, then `400 invalid_attempt`; `prompt` is stored verbatim.
 * Given malformed JSON or a body that is not a JSON object, then `400 invalid_request`; a missing field, a wrong value type or an invalid value for any attempt field returns `400 invalid_attempt`; unknown fields are ignored.
 * Given a valid attempt, then `mode` and `prompt` are stored as sent and `solved` matches the client; the server does not re-check the answer.
 * Given an attempt is created, then it cannot be edited or deleted; `PATCH` or `DELETE` on an attempt route returns `404 not_found`.
 * Given the pattern is deleted before the attempt arrives, then `404 pattern_not_found` and no attempt is created.
+* Given the request body is over 10 KB, then the API returns `413 payload_too_large` and creates no attempt.
 * Given an unexpected failure, then `500 internal_error` and no attempt is created.
 
 ### 5.6 Story 5 — View stats

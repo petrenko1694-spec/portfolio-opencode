@@ -15,9 +15,52 @@ export interface NewWordPattern {
   tag: string | null;
 }
 
-// All database access goes through this interface, so routes can be tested with a fake.
-export interface Repository {
+export interface StarterPackWord {
+  word: string;
+  clueNote: string | null;
+  tag: string | null;
+}
+
+export type DrillMode = 'mask' | 'anagram';
+
+// The SolveAttempt returned by the API.
+export interface SolveAttempt {
+  id: number;
+  attemptId: string;
+  patternId: number;
+  solved: boolean;
+  solveTimeMs: number;
+  mode: DrillMode;
+  prompt: string;
+  createdAt: string;
+}
+
+// A validated SolveAttempt ready to be saved; the server generates `id` and `createdAt`.
+export interface NewSolveAttempt {
+  attemptId: string;
+  patternId: number;
+  solved: boolean;
+  solveTimeMs: number;
+  mode: DrillMode;
+  prompt: string;
+}
+
+export interface CreateAttemptResult {
+  attempt: SolveAttempt;
+  created: boolean;
+}
+
+export interface PatternsRepository {
   listPatterns(): Promise<WordPattern[]>;
   createPattern(input: NewWordPattern): Promise<WordPattern | null>;
   deletePattern(id: string): Promise<boolean>;
+  topUpDeck(): Promise<WordPattern[]>;
 }
+
+export interface AttemptsRepository {
+  // Returns null when a new attempt's pattern does not exist.
+  createAttempt(input: NewSolveAttempt): Promise<CreateAttemptResult | null>;
+}
+
+// All database access goes through this interface, so routes can be tested with a fake.
+export interface Repository extends PatternsRepository, AttemptsRepository {}

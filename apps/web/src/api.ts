@@ -36,6 +36,36 @@ export interface SavePatternResponse {
   pattern: WordPattern;
 }
 
+export interface TopUpResponse {
+  added: WordPattern[];
+}
+
+export type DrillMode = 'mask' | 'anagram';
+
+export interface SolveAttempt {
+  id: number;
+  attemptId: string;
+  patternId: number;
+  solved: boolean;
+  solveTimeMs: number;
+  mode: DrillMode;
+  prompt: string;
+  createdAt: string;
+}
+
+export interface AttemptInput {
+  attemptId: string;
+  patternId: number;
+  solved: boolean;
+  solveTimeMs: number;
+  mode: DrillMode;
+  prompt: string;
+}
+
+export interface SaveAttemptResponse {
+  attempt: SolveAttempt;
+}
+
 interface ApiErrorResponse {
   error?: {
     code?: unknown;
@@ -108,4 +138,16 @@ export function savePattern(input: SavePatternInput): Promise<SavePatternRespons
 
 export function deletePattern(id: number): Promise<void> {
   return request<void>(`/api/patterns/${id}`, { method: 'DELETE' });
+}
+
+export function topUpDrill(signal?: AbortSignal): Promise<TopUpResponse> {
+  return request<TopUpResponse>('/api/drill/top-up', { method: 'POST', signal });
+}
+
+export function saveAttempt(input: AttemptInput): Promise<SaveAttemptResponse> {
+  return request<SaveAttemptResponse>('/api/attempts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
 }

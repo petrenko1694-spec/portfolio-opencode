@@ -20,6 +20,12 @@ function createFailingRepository(): Repository {
     async deletePattern() {
       throw new Error('database unavailable');
     },
+    async topUpDeck() {
+      throw new Error('database unavailable');
+    },
+    async createAttempt() {
+      throw new Error('database unavailable');
+    },
   };
 }
 

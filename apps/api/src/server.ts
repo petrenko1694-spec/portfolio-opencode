@@ -5,14 +5,22 @@ import express, { type Express } from 'express';
 import { createApp } from './app.ts';
 import { closePool, getPool, safeErrorMessage } from './db/pool.ts';
 import { initializeDatabase } from './db/seed.ts';
+import { readStarterPack } from './db/starterPack.ts';
 import { readDictionaryWords } from './dictionary.ts';
+import { createPostgresAttemptsRepository } from './repositories/attempts.ts';
 import { createPostgresPatternsRepository } from './repositories/patterns.ts';
+import type { Repository } from './repositories/types.ts';
+
+const repository: Repository = {
+  ...createPostgresPatternsRepository(getPool, readStarterPack()),
+  ...createPostgresAttemptsRepository(getPool),
+};
 
 // The Express app is exported so tests can call it without opening a network port.
 // The repository only calls getPool() inside its methods, so importing this module needs no
 // DATABASE_URL and opens no database connection.
 export const app = createApp({
-  repository: createPostgresPatternsRepository(getPool),
+  repository,
   dictionaryWords: readDictionaryWords(),
 });
 
