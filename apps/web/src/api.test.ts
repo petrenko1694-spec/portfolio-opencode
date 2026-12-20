@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, deletePattern, fetchPatterns, savePattern, searchWords } from './api.ts';
+import {
+  ApiError,
+  deletePattern,
+  fetchPatterns,
+  saveAttempt,
+  savePattern,
+  searchWords,
+  topUpDrill,
+} from './api.ts';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -62,6 +70,93 @@ describe('API client', () => {
 
     expect(fetchMock).toHaveBeenCalledWith('/api/patterns/12', { method: 'DELETE' });
     expect(json).not.toHaveBeenCalled();
+  });
+
+  it('posts a drill top-up request and returns the added patterns', async () => {
+    const added = [
+      {
+        id: 3,
+        word: 'SLATE',
+        length: 5,
+        clueNote: null,
+        tag: null,
+        createdAt: '2026-12-20T00:00:00.000Z',
+      },
+    ];
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ added }, 201));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    await expect(topUpDrill(controller.signal)).resolves.toEqual({ added });
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/drill/top-up', {
+      method: 'POST',
+      signal: controller.signal,
+    });
+  });
+
+  it('posts an attempt payload and accepts both 200 and 201 confirmations', async () => {
+    const attempt = {
+      id: 9,
+      attemptId: 'attempt-1',
+      patternId: 4,
+      solved: true,
+      solveTimeMs: 1840,
+      mode: 'mask',
+      prompt: '_ L A _ E',
+      createdAt: '2026-12-20T00:00:00.000Z',
+    };
+    const input = {
+      attemptId: 'attempt-1',
+      patternId: 4,
+      solved: true,
+      solveTimeMs: 1840,
+      mode: 'mask' as const,
+      prompt: '_ L A _ E',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ attempt }, 201))
+      .mockResolvedValueOnce(jsonResponse({ attempt }, 200));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(saveAttempt(input)).resolves.toEqual({ attempt });
+    await expect(saveAttempt(input)).resolves.toEqual({ attempt });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/attempts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/attempts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  });
+
+  it('preserves API errors for attempt requests', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse({ error: { code: 'pattern_not_found', message: 'That word was not found.' } }, 404),
+      ),
+    );
+
+    await expect(
+      saveAttempt({
+        attemptId: 'attempt-1',
+        patternId: 4,
+        solved: true,
+        solveTimeMs: 0,
+        mode: 'mask',
+        prompt: 'S _ A _ E',
+      }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 404,
+      code: 'pattern_not_found',
+    });
   });
 
   it('preserves API errors for delete requests', async () => {

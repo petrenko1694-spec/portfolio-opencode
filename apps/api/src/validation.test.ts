@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ErrorCode } from './errors.ts';
 import {
+  validateNewAttempt,
   validateNewPattern,
   validatePatternId,
   validateSearchQuery,
@@ -286,5 +287,133 @@ describe('validateNewPattern', () => {
       'invalid_clue_note',
     );
     expectFailure(validateNewPattern({ word: 'AT', clueNote: null, tag: 'BAD TAG' }), 'invalid_tag');
+  });
+});
+
+describe('validateNewAttempt', () => {
+  const validAttempt = {
+    attemptId: 'Attempt-1',
+    patternId: 7,
+    solved: false,
+    solveTimeMs: 0,
+    mode: 'mask',
+    prompt: '  S _ A _ E  ',
+  };
+
+  it('returns all attempt fields and stores prompt verbatim, ignoring unknown fields', () => {
+    expect(
+      validateNewAttempt({
+        ...validAttempt,
+        id: 99,
+        createdAt: '2020-01-01T00:00:00.000Z',
+        extra: true,
+      }),
+    ).toEqual({ ok: true, value: validAttempt });
+  });
+
+  it('accepts both Drill Modes and both solved booleans', () => {
+    expect(expectOk(validateNewAttempt({ ...validAttempt, mode: 'anagram', solved: true }))).toMatchObject(
+      { mode: 'anagram', solved: true },
+    );
+    expect(expectOk(validateNewAttempt({ ...validAttempt, mode: 'mask', solved: false }))).toMatchObject(
+      { mode: 'mask', solved: false },
+    );
+  });
+
+  it('rejects non-object bodies with invalid_request', () => {
+    for (const body of [undefined, null, 'SLATE', 42, true, ['attempt']]) {
+      expectFailure(validateNewAttempt(body), 'invalid_request');
+    }
+  });
+
+  it('accepts attemptIds of 1 to 64 letters, digits and hyphens', () => {
+    expect(expectOk(validateNewAttempt({ ...validAttempt, attemptId: 'a' })).attemptId).toBe('a');
+    const longest = `A${'b-9'.repeat(21)}`;
+    expect(longest).toHaveLength(64);
+    expect(expectOk(validateNewAttempt({ ...validAttempt, attemptId: longest })).attemptId).toBe(
+      longest,
+    );
+    expect(
+      expectOk(validateNewAttempt({ ...validAttempt, attemptId: 'abc-123-XYZ' })).attemptId,
+    ).toBe('abc-123-XYZ');
+  });
+
+  it('rejects missing, non-string, overlong or malformed attemptIds with invalid_attempt', () => {
+    const invalidIds: unknown[] = [
+      undefined,
+      null,
+      42,
+      true,
+      ['abc'],
+      '',
+      'a'.repeat(65),
+      'has space',
+      'under_score',
+      'dot.id',
+      'slash/id',
+      'é',
+      'abc\n',
+      '\nabc',
+      'abc ',
+    ];
+
+    for (const attemptId of invalidIds) {
+      expectFailure(validateNewAttempt({ ...validAttempt, attemptId }), 'invalid_attempt');
+    }
+  });
+
+  it('accepts positive integer patternIds, including values above int4, and rejects others', () => {
+    expect(expectOk(validateNewAttempt({ ...validAttempt, patternId: 1 })).patternId).toBe(1);
+    expect(
+      expectOk(validateNewAttempt({ ...validAttempt, patternId: 2147483648 })).patternId,
+    ).toBe(2147483648);
+
+    const invalidIds: unknown[] = [undefined, null, 0, -1, 1.5, NaN, Infinity, '1', true];
+    for (const patternId of invalidIds) {
+      expectFailure(validateNewAttempt({ ...validAttempt, patternId }), 'invalid_attempt');
+    }
+  });
+
+  it('requires solved to be a boolean', () => {
+    for (const solved of [undefined, null, 1, 0, 'true', 'false']) {
+      expectFailure(validateNewAttempt({ ...validAttempt, solved }), 'invalid_attempt');
+    }
+  });
+
+  it('accepts solveTimeMs from 0 through 600000 and rejects other values', () => {
+    expect(expectOk(validateNewAttempt({ ...validAttempt, solveTimeMs: 0 })).solveTimeMs).toBe(0);
+    expect(
+      expectOk(validateNewAttempt({ ...validAttempt, solveTimeMs: 600000 })).solveTimeMs,
+    ).toBe(600000);
+
+    for (const solveTimeMs of [-1, 600001, 1.5, NaN, Infinity, '10', null, undefined]) {
+      expectFailure(validateNewAttempt({ ...validAttempt, solveTimeMs }), 'invalid_attempt');
+    }
+  });
+
+  it('requires mode to be mask or anagram', () => {
+    for (const mode of [undefined, null, '', 'MASK', 'other', 1]) {
+      expectFailure(validateNewAttempt({ ...validAttempt, mode }), 'invalid_attempt');
+    }
+  });
+
+  it('requires a non-blank prompt of at most 60 characters and preserves it verbatim', () => {
+    const longest = 'x'.repeat(60);
+    expect(expectOk(validateNewAttempt({ ...validAttempt, prompt: longest })).prompt).toBe(longest);
+    expect(
+      expectOk(validateNewAttempt({ ...validAttempt, prompt: '  S _ A _ E  ' })).prompt,
+    ).toBe('  S _ A _ E  ');
+
+    for (const prompt of [undefined, null, 42, '', '   ', '\t\n', 'x'.repeat(61)]) {
+      expectFailure(validateNewAttempt({ ...validAttempt, prompt }), 'invalid_attempt');
+    }
+  });
+
+  it('returns invalid_attempt for missing fields in an otherwise valid object', () => {
+    expectFailure(validateNewAttempt({}), 'invalid_attempt');
+    expectFailure(
+      validateNewAttempt({ ...validAttempt, attemptId: undefined }),
+      'invalid_attempt',
+    );
   });
 });

@@ -1,12 +1,17 @@
-import type { NewWordPattern, Repository, WordPattern } from '../repositories/types.ts';
-
-export interface FakeAttemptReference {
-  patternId: number;
-}
+import type {
+  NewSolveAttempt,
+  NewWordPattern,
+  Repository,
+  SolveAttempt,
+  StarterPackWord,
+  WordPattern,
+} from '../repositories/types.ts';
+import { selectTopUpCandidates } from '../repositories/patterns.ts';
 
 export interface FakeRepositoryOptions {
   initialPatterns?: readonly WordPattern[];
-  initialAttempts?: readonly FakeAttemptReference[];
+  initialAttempts?: readonly SolveAttempt[];
+  starterPack?: readonly StarterPackWord[];
   // Injectable so tests can control createdAt and therefore the newest-first order.
   clock?: () => Date;
 }
@@ -15,19 +20,40 @@ function copyPattern(pattern: WordPattern): WordPattern {
   return { ...pattern };
 }
 
+function copyAttempt(attempt: SolveAttempt): SolveAttempt {
+  return { ...attempt };
+}
+
 function newestFirst(a: WordPattern, b: WordPattern): number {
   const byCreatedAt = Date.parse(b.createdAt) - Date.parse(a.createdAt);
   return byCreatedAt !== 0 ? byCreatedAt : b.id - a.id;
 }
 
-// In-memory Repository that mirrors the `word` constraint, ordering and attempt cascade.
+// In-memory Repository that mirrors word/attempt_id uniqueness, ordering, top-up rules and
+// the pattern-to-attempt cascade.
 export function createFakeRepository(
   options: FakeRepositoryOptions = {},
-): Repository & { listAttempts(): Promise<FakeAttemptReference[]> } {
+): Repository & { listAttempts(): Promise<SolveAttempt[]> } {
   const clock = options.clock ?? (() => new Date());
   const patterns = (options.initialPatterns ?? []).map(copyPattern);
-  const attempts = (options.initialAttempts ?? []).map((attempt) => ({ ...attempt }));
-  let nextId = patterns.reduce((max, pattern) => Math.max(max, pattern.id), 0) + 1;
+  const attempts = (options.initialAttempts ?? []).map(copyAttempt);
+  const starterPack = options.starterPack ?? [];
+  let nextPatternId = patterns.reduce((max, pattern) => Math.max(max, pattern.id), 0) + 1;
+  let nextAttemptId = attempts.reduce((max, attempt) => Math.max(max, attempt.id), 0) + 1;
+
+  function insertPattern(input: NewWordPattern): WordPattern {
+    const pattern: WordPattern = {
+      id: nextPatternId,
+      word: input.word,
+      length: input.word.length,
+      clueNote: input.clueNote,
+      tag: input.tag,
+      createdAt: clock().toISOString(),
+    };
+    nextPatternId += 1;
+    patterns.push(pattern);
+    return pattern;
+  }
 
   return {
     async listPatterns() {
@@ -39,17 +65,7 @@ export function createFakeRepository(
         return null;
       }
 
-      const pattern: WordPattern = {
-        id: nextId,
-        word: input.word,
-        length: input.word.length,
-        clueNote: input.clueNote,
-        tag: input.tag,
-        createdAt: clock().toISOString(),
-      };
-      nextId += 1;
-      patterns.push(pattern);
-      return copyPattern(pattern);
+      return copyPattern(insertPattern(input));
     },
 
     async deletePattern(id: string) {
@@ -63,8 +79,40 @@ export function createFakeRepository(
       return true;
     },
 
+    async topUpDeck() {
+      const existingWords = new Set(patterns.map((pattern) => pattern.word));
+      const needed = Math.max(0, 5 - patterns.length);
+      const candidates = selectTopUpCandidates(starterPack, existingWords, needed);
+      return candidates.map((entry) => copyPattern(insertPattern(entry)));
+    },
+
+    async createAttempt(input: NewSolveAttempt) {
+      const existing = attempts.find((attempt) => attempt.attemptId === input.attemptId);
+      if (existing) {
+        return { attempt: copyAttempt(existing), created: false };
+      }
+
+      if (!patterns.some((pattern) => pattern.id === input.patternId)) {
+        return null;
+      }
+
+      const attempt: SolveAttempt = {
+        id: nextAttemptId,
+        attemptId: input.attemptId,
+        patternId: input.patternId,
+        solved: input.solved,
+        solveTimeMs: input.solveTimeMs,
+        mode: input.mode,
+        prompt: input.prompt,
+        createdAt: clock().toISOString(),
+      };
+      nextAttemptId += 1;
+      attempts.push(attempt);
+      return { attempt: copyAttempt(attempt), created: true };
+    },
+
     async listAttempts() {
-      return attempts.map((attempt) => ({ ...attempt }));
+      return attempts.map(copyAttempt);
     },
   };
 }

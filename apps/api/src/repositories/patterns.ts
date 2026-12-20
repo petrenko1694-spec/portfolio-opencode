@@ -1,5 +1,28 @@
 import type { Pool } from 'pg';
-import type { NewWordPattern, Repository, WordPattern } from './types.ts';
+import type {
+  NewWordPattern,
+  PatternsRepository,
+  StarterPackWord,
+  WordPattern,
+} from './types.ts';
+import { postgresErrorCode } from './postgresErrors.ts';
+
+// Picks Starter Pack entries in file order, skipping words already present, up to `needed`.
+export function selectTopUpCandidates(
+  starterPack: readonly StarterPackWord[],
+  existingWords: ReadonlySet<string>,
+  needed: number,
+): StarterPackWord[] {
+  const candidates: StarterPackWord[] = [];
+  const seen = new Set(existingWords);
+  for (const entry of starterPack) {
+    if (candidates.length >= needed) break;
+    if (seen.has(entry.word)) continue;
+    seen.add(entry.word);
+    candidates.push(entry);
+  }
+  return candidates;
+}
 
 interface WordPatternRow {
   id: number;
@@ -22,7 +45,10 @@ function toWordPattern(row: WordPatternRow): WordPattern {
 
 // The pool is passed as a thunk and only called inside the methods, so creating this
 // repository never needs DATABASE_URL or opens a connection (importing server.ts stays safe).
-export function createPostgresPatternsRepository(getPool: () => Pool): Repository {
+export function createPostgresPatternsRepository(
+  getPool: () => Pool,
+  starterPack: readonly StarterPackWord[] = [],
+): PatternsRepository {
   return {
     async listPatterns() {
       const result = await getPool().query<WordPatternRow>(
@@ -55,15 +81,47 @@ export function createPostgresPatternsRepository(getPool: () => Pool): Repositor
         return result.rows.length > 0;
       } catch (error: unknown) {
         // A syntactically valid but out-of-range path id cannot match a PostgreSQL int4 id.
-        if (
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          error.code === '22003'
-        ) {
+        if (postgresErrorCode(error) === '22003') {
           return false;
         }
         throw error;
+      }
+    },
+
+    async topUpDeck() {
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN');
+
+        const existing = await client.query<{ word: string }>('SELECT word FROM word_patterns');
+        const needed = Math.max(0, 5 - existing.rows.length);
+        const existingWords = new Set(existing.rows.map((row) => row.word));
+        const candidates = selectTopUpCandidates(starterPack, existingWords, needed);
+
+        const added: WordPattern[] = [];
+        for (const entry of candidates) {
+          const result = await client.query<WordPatternRow>(
+            `INSERT INTO word_patterns (word, clue_note, tag)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (word) DO NOTHING
+             RETURNING id, word, clue_note, tag, created_at`,
+            [entry.word, entry.clueNote, entry.tag],
+          );
+          const row = result.rows[0];
+          if (row) added.push(toWordPattern(row));
+        }
+
+        await client.query('COMMIT');
+        return added;
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // Preserve the original failure if the connection cannot roll back.
+        }
+        throw error;
+      } finally {
+        client.release();
       }
     },
   };
