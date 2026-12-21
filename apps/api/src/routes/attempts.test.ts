@@ -120,6 +120,20 @@ describe('POST /api/attempts', () => {
     expect(await repository.listAttempts()).toEqual([storedAttempt({ id: 1, patternId: 1 })]);
   });
 
+  it('returns 200 with the existing attempt for a valid repeated attemptId even with patternId above int4', async () => {
+    const { api, repository } = createTestApi({
+      initialAttempts: [storedAttempt({ id: 1, patternId: 1 })],
+    });
+
+    const response = await request(api)
+      .post('/api/attempts')
+      .send({ ...validBody, patternId: 2147483648, solved: false, mode: 'anagram', prompt: 'E T A L S' });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ attempt: storedAttempt({ id: 1, patternId: 1 }) });
+    expect(await repository.listAttempts()).toEqual([storedAttempt({ id: 1, patternId: 1 })]);
+  });
+
   it('validates before looking up a repeated attemptId', async () => {
     const { api, repository } = createTestApi({
       initialAttempts: [storedAttempt()],
@@ -235,6 +249,23 @@ describe('POST /api/attempts', () => {
     expect(incorrect.status).toBe(201);
     expect(incorrect.body.attempt.solved).toBe(false);
     expect((await repository.listAttempts())[0]?.solved).toBe(false);
+
+    const trusted = await request(api)
+      .post('/api/attempts')
+      .send({
+        ...validBody,
+        attemptId: 'attempt-trusted',
+        solved: true,
+        prompt: 'Z _ Z _ Z',
+        answer: 'WRONG',
+      });
+    expect(trusted.status).toBe(201);
+    expect(trusted.body.attempt).toMatchObject({
+      attemptId: 'attempt-trusted',
+      solved: true,
+      prompt: 'Z _ Z _ Z',
+    });
+    expect(trusted.body.attempt).not.toHaveProperty('answer');
   });
 
   it('accepts solveTimeMs from 0 through 600000 and rejects other values', async () => {
@@ -318,7 +349,7 @@ describe('POST /api/attempts', () => {
       .send('{"attemptId":');
     expectError(malformed, 400, 'invalid_request');
 
-    for (const body of ['[]', '[1]', '"SLATE"', 'null', '42']) {
+    for (const body of ['[]', '[1]', '"SLATE"', 'null', '42', 'true', 'false']) {
       const response = await request(api)
         .post('/api/attempts')
         .set('Content-Type', 'application/json')
@@ -330,6 +361,14 @@ describe('POST /api/attempts', () => {
     expectError(
       await request(api)
         .post('/api/attempts')
+        .set('Content-Type', 'application/json')
+        .send(''),
+      400,
+      'invalid_request',
+    );
+    expectError(
+      await request(api)
+        .post('/api/attempts')
         .set('Content-Type', 'text/plain')
         .send(JSON.stringify(validBody)),
       400,
@@ -338,8 +377,17 @@ describe('POST /api/attempts', () => {
     expect(await repository.listAttempts()).toEqual([]);
   });
 
-  it('returns 413 payload_too_large for a body over 10 KB and creates nothing', async () => {
+  it('returns 400 invalid_attempt for an empty object body', async () => {
     const { api, repository } = createTestApi();
+
+    expectError(await request(api).post('/api/attempts').send({}), 400, 'invalid_attempt');
+    expect(await repository.listAttempts()).toEqual([]);
+  });
+
+  it('returns 413 payload_too_large for a body over 10 KB and creates nothing', async () => {
+    const { api, repository } = createTestApi({
+      initialAttempts: [storedAttempt()],
+    });
 
     const response = await request(api)
       .post('/api/attempts')
@@ -347,7 +395,7 @@ describe('POST /api/attempts', () => {
       .send(JSON.stringify({ ...validBody, prompt: 'x'.repeat(11 * 1024) }));
 
     expectError(response, 413, 'payload_too_large');
-    expect(await repository.listAttempts()).toEqual([]);
+    expect(await repository.listAttempts()).toEqual([storedAttempt()]);
   });
 
   it('creates exactly one row and returns 201 and 200 for concurrent identical attemptIds', async () => {
@@ -384,10 +432,13 @@ describe('POST /api/attempts', () => {
 });
 
 describe('attempt route immutability', () => {
-  it('returns 404 not_found for PATCH or DELETE on an attempt route', async () => {
+  it('returns 404 not_found for PATCH, DELETE or PUT on attempt routes', async () => {
     const { api } = createTestApi();
 
     expectError(await request(api).patch('/api/attempts/1'), 404, 'not_found');
     expectError(await request(api).delete('/api/attempts/1'), 404, 'not_found');
+    expectError(await request(api).put('/api/attempts/1'), 404, 'not_found');
+    expectError(await request(api).patch('/api/attempts'), 404, 'not_found');
+    expectError(await request(api).delete('/api/attempts'), 404, 'not_found');
   });
 });

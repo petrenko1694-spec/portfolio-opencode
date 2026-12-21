@@ -1,5 +1,5 @@
 import express, { type Express } from 'express';
-import { errorHandler } from './errors.ts';
+import { AppError, errorHandler } from './errors.ts';
 import type { Repository } from './repositories/types.ts';
 import { createAttemptsRouter } from './routes/attempts.ts';
 import { createDrillRouter } from './routes/drill.ts';
@@ -16,9 +16,31 @@ export interface CreateAppOptions {
 // route tests replace with fakes.
 export function createApp({ repository, dictionaryWords }: CreateAppOptions): Express {
   const app = express();
+  const emptyJsonBodyRequests = new WeakSet<object>();
+  const bodyRequiredPaths = /^\/api\/(?:attempts|patterns)\/?$/;
 
   // Request bodies are JSON of at most 10 KB; parse failures are mapped in errorHandler.
-  app.use(express.json({ limit: '10kb' }));
+  // body-parser turns an empty JSON body into `{}`; remember it so routes that require an
+  // object body reject it as `invalid_request` instead of validating missing fields.
+  app.use(
+    express.json({
+      limit: '10kb',
+      verify: (request, _response, buffer) => {
+        if (buffer.length === 0) emptyJsonBodyRequests.add(request);
+      },
+    }),
+  );
+  app.use((request, _response, next) => {
+    if (
+      request.method === 'POST' &&
+      bodyRequiredPaths.test(request.path) &&
+      emptyJsonBodyRequests.has(request)
+    ) {
+      next(new AppError(400, 'invalid_request', 'Request body must be a JSON object.'));
+      return;
+    }
+    next();
+  });
   app.use('/api', versionRouter);
   app.use('/api', createSearchRouter(dictionaryWords));
   app.use('/api', createPatternsRouter(repository));

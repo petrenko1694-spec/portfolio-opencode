@@ -321,7 +321,7 @@ describe('validateNewAttempt', () => {
   });
 
   it('rejects non-object bodies with invalid_request', () => {
-    for (const body of [undefined, null, 'SLATE', 42, true, ['attempt']]) {
+    for (const body of [undefined, null, 'SLATE', 42, true, false, ['attempt']]) {
       expectFailure(validateNewAttempt(body), 'invalid_request');
     }
   });
@@ -415,5 +415,21 @@ describe('validateNewAttempt', () => {
       validateNewAttempt({ ...validAttempt, attemptId: undefined }),
       'invalid_attempt',
     );
+  });
+
+  it('returns invalid_attempt when one or more fields fail validation', () => {
+    const bodies: Array<Record<string, unknown>> = [
+      { attemptId: 42, patternId: 0, solved: 'yes', solveTimeMs: -1, mode: 'other', prompt: '' },
+      { ...validAttempt, attemptId: 42 },
+      { ...validAttempt, patternId: 0 },
+      { ...validAttempt, solved: 'yes' },
+      { ...validAttempt, solveTimeMs: -1 },
+      { ...validAttempt, mode: 'other' },
+      { ...validAttempt, prompt: '' },
+    ];
+
+    for (const body of bodies) {
+      expectFailure(validateNewAttempt(body), 'invalid_attempt');
+    }
   });
 });

@@ -323,7 +323,63 @@ describe('createFakeRepository createAttempt', () => {
         prompt: 'S _ A _ E',
       }),
     ).resolves.toBeNull();
+    await expect(
+      repository.createAttempt({
+        attemptId: 'attempt-huge',
+        patternId: 2147483648,
+        solved: true,
+        solveTimeMs: 100,
+        mode: 'mask',
+        prompt: 'S _ A _ E',
+      }),
+    ).resolves.toBeNull();
     await expect(repository.listAttempts()).resolves.toEqual([]);
+  });
+
+  it('treats patternId above int4 as missing even when a fake pattern has that id', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [pattern({ id: 2147483648, word: 'SLATE', length: 5 })],
+    });
+
+    await expect(
+      repository.createAttempt({
+        attemptId: 'attempt-huge',
+        patternId: 2147483648,
+        solved: true,
+        solveTimeMs: 100,
+        mode: 'mask',
+        prompt: 'S _ A _ E',
+      }),
+    ).resolves.toBeNull();
+    await expect(repository.listAttempts()).resolves.toEqual([]);
+  });
+
+  it('returns the existing attempt for a repeated attemptId even when patternId exceeds int4', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [pattern({ id: 1, word: 'SLATE', length: 5 })],
+      clock: () => new Date('2026-02-03T04:05:06.789Z'),
+    });
+    const first = await repository.createAttempt({
+      attemptId: 'attempt-1',
+      patternId: 1,
+      solved: true,
+      solveTimeMs: 1840,
+      mode: 'mask',
+      prompt: 'S _ A _ E',
+    });
+    if (!first) throw new Error('Expected the attempt to be created.');
+
+    const repeat = await repository.createAttempt({
+      attemptId: 'attempt-1',
+      patternId: 2147483648,
+      solved: false,
+      solveTimeMs: 50,
+      mode: 'anagram',
+      prompt: 'E T A L S',
+    });
+
+    expect(repeat).toEqual({ attempt: first.attempt, created: false });
+    expect(await repository.listAttempts()).toHaveLength(1);
   });
 
   it('creates exactly one row for concurrent requests with the same attemptId', async () => {

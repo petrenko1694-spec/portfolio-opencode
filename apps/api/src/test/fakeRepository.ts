@@ -16,6 +16,8 @@ export interface FakeRepositoryOptions {
   clock?: () => Date;
 }
 
+const MAX_INT4 = 2147483647;
+
 function copyPattern(pattern: WordPattern): WordPattern {
   return { ...pattern };
 }
@@ -90,6 +92,10 @@ export function createFakeRepository(
       const existing = attempts.find((attempt) => attempt.attemptId === input.attemptId);
       if (existing) {
         return { attempt: copyAttempt(existing), created: false };
+      }
+
+      if (input.patternId > MAX_INT4) {
+        return null;
       }
 
       if (!patterns.some((pattern) => pattern.id === input.patternId)) {
