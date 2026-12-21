@@ -473,4 +473,36 @@ describe('PracticeDrillPage answers and attempts', () => {
     expect(screen.getByRole('link', { name: 'Back to Deck' })).toHaveAttribute('href', '#deck');
     expect(fetchMock.mock.calls.filter(([input]) => input === '/api/attempts')).toHaveLength(5);
   });
+
+  it('logs an anagram attempt with the exact shuffled prompt and solved value', async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string) => {
+      if (input === '/api/patterns') return Promise.resolve(jsonResponse({ patterns: deck }));
+      if (input === '/api/attempts') return Promise.resolve(attemptResponse());
+      throw new Error(`Unexpected request: ${input}`);
+    });
+    stubAttemptId();
+    vi.stubGlobal('fetch', fetchMock);
+    const clock = vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(650);
+
+    render(<PracticeDrillPage rng={() => 0.999} now={clock} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start Practice Drill' }));
+    await screen.findByRole('heading', { name: 'Question 1 of 5' });
+    expect(screen.getByText('R T A I N')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'train' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+
+    expect(await screen.findByRole('button', { name: 'Next' })).toBeEnabled();
+    const payload = JSON.parse(
+      String(fetchMock.mock.calls.find(([input]) => input === '/api/attempts')?.[1]?.body),
+    );
+    expect(payload).toEqual({
+      attemptId: 'attempt-uuid-1',
+      patternId: 6,
+      solved: true,
+      solveTimeMs: 550,
+      mode: 'anagram',
+      prompt: 'R T A I N',
+    });
+  });
 });

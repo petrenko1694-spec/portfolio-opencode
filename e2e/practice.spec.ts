@@ -44,7 +44,25 @@ async function installWords(page: Page, words: string[]) {
   }
 }
 
-async function answerFiveQuestions(page: Page, wordsByLength: Map<number, string>) {
+interface SavedAttempt {
+  id: number;
+  attemptId: string;
+  patternId: number;
+  solved: boolean;
+  solveTimeMs: number;
+  mode: 'mask' | 'anagram';
+  prompt: string;
+  createdAt: string;
+}
+
+const isoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+async function answerFiveQuestions(
+  page: Page,
+  wordsByLength: Map<number, string>,
+): Promise<SavedAttempt[]> {
+  const attempts: SavedAttempt[] = [];
+
   for (let index = 0; index < 5; index += 1) {
     await expect(page.getByRole('heading', { name: `Question ${index + 1} of 5` })).toBeVisible();
     const prompt = await page
@@ -61,12 +79,28 @@ async function answerFiveQuestions(page: Page, wordsByLength: Map<number, string
     });
     await page.getByRole('textbox', { name: 'Your answer' }).fill(answer!);
     await page.getByRole('button', { name: 'Submit answer' }).click();
-    expect((await attemptResponse).status()).toBe(201);
+    const response = await attemptResponse;
+    expect(response.status()).toBe(201);
+    const body = (await response.json()) as { attempt: SavedAttempt };
+    expect(body.attempt).toMatchObject({
+      id: expect.any(Number),
+      attemptId: expect.stringMatching(/^[A-Za-z0-9-]+$/),
+      patternId: expect.any(Number),
+      solved: true,
+      prompt: prompt.trim(),
+      createdAt: expect.stringMatching(isoUtc),
+    });
+    expect(body.attempt.solveTimeMs).toBeGreaterThanOrEqual(0);
+    expect(body.attempt.solveTimeMs).toBeLessThanOrEqual(600000);
+    expect(['mask', 'anagram']).toContain(body.attempt.mode);
+    attempts.push(body.attempt);
 
     if (index < 4) {
       await page.getByRole('button', { name: 'Next' }).click();
     }
   }
+
+  return attempts;
 }
 
 test('Practice tops up a short deck, loses the temporary session on reload, and retains added words', async ({
@@ -124,7 +158,20 @@ test('Practice records five answers, summarizes, can restart, and returns to the
     await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
     expect(requests).toEqual(['GET /api/patterns']);
 
-    await answerFiveQuestions(page, wordsByLength);
+    const recordedAttempts = await answerFiveQuestions(page, wordsByLength);
+    expect(recordedAttempts).toHaveLength(5);
+    const replay = await page.request.post(apiUrl(page, '/api/attempts'), {
+      data: {
+        attemptId: recordedAttempts[0]!.attemptId,
+        patternId: 999999,
+        solved: false,
+        solveTimeMs: 12,
+        mode: recordedAttempts[0]!.mode === 'mask' ? 'anagram' : 'mask',
+        prompt: 'X Y',
+      },
+    });
+    expect(replay.status()).toBe(200);
+    expect(await replay.json()).toEqual({ attempt: recordedAttempts[0] });
     await expect(page.getByRole('status')).toContainText('You got 5 of 5 correct.');
     await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Back to Deck' })).toHaveAttribute('href', '#deck');

@@ -84,8 +84,17 @@ describe('Postgres attempts', () => {
       mode: 'anagram',
       prompt: 'E T A L S',
     });
+    const hugeRepeat = await attempts.createAttempt({
+      attemptId: 'attempt-1',
+      patternId: 2147483648,
+      solved: false,
+      solveTimeMs: 10,
+      mode: 'anagram',
+      prompt: 'E T A L S',
+    });
 
     expect(repeat).toEqual({ attempt: first.attempt, created: false });
+    expect(hugeRepeat).toEqual({ attempt: first.attempt, created: false });
     const count = await pool.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM solve_attempts',
     );
@@ -99,6 +108,9 @@ describe('Postgres attempts', () => {
 
   it('returns null for an unknown or out-of-int4 patternId and creates no row', async () => {
     await expect(attempts.createAttempt({ ...validInput, patternId: 999999 })).resolves.toBeNull();
+    await expect(
+      attempts.createAttempt({ ...validInput, attemptId: 'attempt-max-int4', patternId: 2147483647 }),
+    ).resolves.toBeNull();
     await expect(
       attempts.createAttempt({ ...validInput, attemptId: 'attempt-huge', patternId: 2147483648 }),
     ).resolves.toBeNull();

@@ -40,7 +40,7 @@ apps/web/src/
 
 Stats and its chart helpers will be added with Story 5.
 
-Unit tests live next to the files they test (`*.test.ts(x)`). `e2e/solver.spec.ts` runs through the real browser, Vite proxy, Express API, and test database: it checks Mask search, the seeded `SLATE` marker, and saving `ABLE` across a page reload. `e2e/deck.spec.ts` verifies the Deck confirmation and delete flow. `e2e/practice.spec.ts` checks top-up/reload persistence, five real attempt saves, the summary, restart, and navigation; it snapshots and restores deck words around its destructive scenarios. Playwright runs mutating scenarios with one worker against a reset test database.
+Unit tests live next to the files they test (`*.test.ts(x)`). `e2e/solver.spec.ts` runs through the real browser, Vite proxy, Express API, and test database: it checks Mask search, the seeded `SLATE` marker, and saving `ABLE` across a page reload. `e2e/deck.spec.ts` verifies the Deck confirmation and delete flow. `e2e/practice.spec.ts` checks top-up/reload persistence, five real attempt saves, the `POST /api/attempts` envelope and HTTP duplicate replay (`200`), the summary, restart, and navigation; it snapshots and restores deck words around its destructive scenarios. Playwright runs mutating scenarios with one worker against a reset test database.
 
 ## Structure and rules
 

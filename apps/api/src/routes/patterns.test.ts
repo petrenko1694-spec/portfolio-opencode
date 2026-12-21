@@ -339,6 +339,15 @@ describe('POST /api/patterns', () => {
     expectError(response, 400, 'invalid_request');
   });
 
+  it('returns 400 invalid_request for an empty body with a JSON content type', async () => {
+    const response = await request(createTestApi())
+      .post('/api/patterns')
+      .set('Content-Type', 'application/json')
+      .send('');
+
+    expectError(response, 400, 'invalid_request');
+  });
+
   it('returns 400 invalid_request when the body has a non-JSON content type', async () => {
     const response = await request(createTestApi())
       .post('/api/patterns')
