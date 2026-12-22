@@ -60,8 +60,9 @@ Infrastructure table for the hand-written migration runner: one row per applied 
 - Stats are computed live from existing rows; nothing is stored as a stats table or materialized view. Groups with no attempts are omitted.
 - `byLength`: group by derived length, ascending; `{ length, attempts, solved, accuracy, averageSolveTimeMs }`.
 - `byTag`: group by the single Tag A–Z, excluding untagged words; `{ tag, attempts, solved, accuracy, averageSolveTimeMs }`.
-- `accuracy` = solved ÷ attempts rounded to three decimals (0–1).
-- `averageSolveTimeMs` = mean of `solveTimeMs` over solved attempts only, rounded to the nearest integer; `null` when the group has no solved attempts.
-- `mostMissed`: at most 10 saved words with at least one unsolved attempt, ordered by `unsolvedCount` descending, then `lastAttemptAt` descending, then `patternId` ascending; each row is `{ patternId, word, unsolvedCount, lastAttemptAt }`. `lastAttemptAt` is the latest attempt of any result for that word.
-- `untaggedWords`: number of saved `WordPattern`s with `tag` null, whether or not they have attempts.
-- Stats are all-time; there is no date filter.
+- `accuracy` = solved ÷ attempts rounded half-up to three decimals (0–1); both Postgres and the fake compute it through the shared pure `toStatsGroup()` helper in `repositories/stats.ts` from raw counts.
+- `averageSolveTimeMs` = mean of `solveTimeMs` over solved attempts only, rounded half-up to the nearest millisecond (integer) or `null` when the group has no solved attempts; it is computed by the same `toStatsGroup()` helper, with SQL returning the raw `SUM(solve_time_ms) FILTER (WHERE solved)`.
+- `byTag` is ordered by code point (ASCII/code-unit order): Postgres uses `COLLATE "C"` and the fake compares strings with plain `<`/`>`, never `localeCompare`, so Tag order does not depend on database or host locale. `byLength` is ordered by numeric length ascending.
+- `mostMissed` is limited to 10 saved words with at least one unsolved attempt, ordered by `unsolvedCount` descending, then `lastAttemptAt` descending, then `patternId` ascending; each row is `{ patternId, word, unsolvedCount, lastAttemptAt }`. `lastAttemptAt` is the latest attempt of any result for that word (solved or unsolved), serialized as UTC ISO 8601. The fake repository mirrors this ranking and limit.
+- `untaggedWords`: number of saved `WordPattern`s with `tag` null, whether or not they have attempts; it is a deck count, so it does not depend on attempts.
+- Stats are all-time; there is no date filter. Postgres computes them live with four read-only queries (no stats table or transaction); groups with no attempts are omitted, and the fake mirrors the same joins, grouping, ordering, rounding and untagged count.

@@ -66,6 +66,35 @@ export interface SaveAttemptResponse {
   attempt: SolveAttempt;
 }
 
+export interface StatsGroup {
+  attempts: number;
+  solved: number;
+  accuracy: number;
+  averageSolveTimeMs: number | null;
+}
+
+export interface LengthStatsGroup extends StatsGroup {
+  length: number;
+}
+
+export interface TagStatsGroup extends StatsGroup {
+  tag: string;
+}
+
+export interface MostMissedWord {
+  patternId: number;
+  word: string;
+  unsolvedCount: number;
+  lastAttemptAt: string;
+}
+
+export interface StatsResponse {
+  byLength: LengthStatsGroup[];
+  byTag: TagStatsGroup[];
+  mostMissed: MostMissedWord[];
+  untaggedWords: number;
+}
+
 interface ApiErrorResponse {
   error?: {
     code?: unknown;
@@ -150,4 +179,8 @@ export function saveAttempt(input: AttemptInput): Promise<SaveAttemptResponse> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+}
+
+export function fetchStats(signal?: AbortSignal): Promise<StatsResponse> {
+  return request<StatsResponse>('/api/stats', { signal });
 }

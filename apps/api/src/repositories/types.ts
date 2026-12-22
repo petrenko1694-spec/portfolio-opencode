@@ -50,6 +50,35 @@ export interface CreateAttemptResult {
   created: boolean;
 }
 
+export interface StatsGroup {
+  attempts: number;
+  solved: number;
+  accuracy: number;
+  averageSolveTimeMs: number | null;
+}
+
+export interface LengthStatsGroup extends StatsGroup {
+  length: number;
+}
+
+export interface TagStatsGroup extends StatsGroup {
+  tag: string;
+}
+
+export interface MostMissedWord {
+  patternId: number;
+  word: string;
+  unsolvedCount: number;
+  lastAttemptAt: string;
+}
+
+export interface Stats {
+  byLength: LengthStatsGroup[];
+  byTag: TagStatsGroup[];
+  mostMissed: MostMissedWord[];
+  untaggedWords: number;
+}
+
 export interface PatternsRepository {
   listPatterns(): Promise<WordPattern[]>;
   createPattern(input: NewWordPattern): Promise<WordPattern | null>;
@@ -62,5 +91,9 @@ export interface AttemptsRepository {
   createAttempt(input: NewSolveAttempt): Promise<CreateAttemptResult | null>;
 }
 
+export interface StatsRepository {
+  getStats(): Promise<Stats>;
+}
+
 // All database access goes through this interface, so routes can be tested with a fake.
-export interface Repository extends PatternsRepository, AttemptsRepository {}
+export interface Repository extends PatternsRepository, AttemptsRepository, StatsRepository {}

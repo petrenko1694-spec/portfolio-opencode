@@ -1,12 +1,17 @@
 import type {
+  LengthStatsGroup,
+  MostMissedWord,
   NewSolveAttempt,
   NewWordPattern,
   Repository,
   SolveAttempt,
   StarterPackWord,
+  Stats,
+  TagStatsGroup,
   WordPattern,
 } from '../repositories/types.ts';
 import { selectTopUpCandidates } from '../repositories/patterns.ts';
+import { toStatsGroup, type StatsTotals } from '../repositories/stats.ts';
 
 export interface FakeRepositoryOptions {
   initialPatterns?: readonly WordPattern[];
@@ -29,6 +34,23 @@ function copyAttempt(attempt: SolveAttempt): SolveAttempt {
 function newestFirst(a: WordPattern, b: WordPattern): number {
   const byCreatedAt = Date.parse(b.createdAt) - Date.parse(a.createdAt);
   return byCreatedAt !== 0 ? byCreatedAt : b.id - a.id;
+}
+
+// Matches Postgres `COLLATE "C"`: plain code-unit order, independent of the host locale.
+function compareCodeUnits(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+function addAttemptTotals(totals: StatsTotals | undefined, attempt: SolveAttempt): StatsTotals {
+  const next = totals ?? { attempts: 0, solved: 0, solvedTimeSumMs: 0 };
+  next.attempts += 1;
+  if (attempt.solved) {
+    next.solved += 1;
+    next.solvedTimeSumMs += attempt.solveTimeMs;
+  }
+  return next;
 }
 
 // In-memory Repository that mirrors word/attempt_id uniqueness, ordering, top-up rules and
@@ -119,6 +141,75 @@ export function createFakeRepository(
 
     async listAttempts() {
       return attempts.map(copyAttempt);
+    },
+
+    async getStats(): Promise<Stats> {
+      const patternById = new Map(patterns.map((pattern) => [pattern.id, pattern]));
+      const joined = attempts.flatMap((attempt) => {
+        const pattern = patternById.get(attempt.patternId);
+        return pattern ? [{ pattern, attempt }] : [];
+      });
+
+      const lengthTotals = new Map<number, StatsTotals>();
+      const tagTotals = new Map<string, StatsTotals>();
+      const missedByPattern = new Map<
+        number,
+        { pattern: WordPattern; unsolvedCount: number; lastAttemptAtMs: number }
+      >();
+
+      for (const { pattern, attempt } of joined) {
+        const length = pattern.word.length;
+        lengthTotals.set(length, addAttemptTotals(lengthTotals.get(length), attempt));
+
+        if (pattern.tag !== null) {
+          tagTotals.set(pattern.tag, addAttemptTotals(tagTotals.get(pattern.tag), attempt));
+        }
+
+        const attemptedAtMs = Date.parse(attempt.createdAt);
+        const missed = missedByPattern.get(pattern.id);
+        if (missed) {
+          if (!attempt.solved) missed.unsolvedCount += 1;
+          if (attemptedAtMs > missed.lastAttemptAtMs) missed.lastAttemptAtMs = attemptedAtMs;
+        } else {
+          missedByPattern.set(pattern.id, {
+            pattern,
+            unsolvedCount: attempt.solved ? 0 : 1,
+            lastAttemptAtMs: attemptedAtMs,
+          });
+        }
+      }
+
+      const byLength: LengthStatsGroup[] = [...lengthTotals.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([length, totals]) => ({ length, ...toStatsGroup(totals) }));
+
+      const byTag: TagStatsGroup[] = [...tagTotals.entries()]
+        .sort(([a], [b]) => compareCodeUnits(a, b))
+        .map(([tag, totals]) => ({ tag, ...toStatsGroup(totals) }));
+
+      const mostMissed: MostMissedWord[] = [...missedByPattern.values()]
+        .filter((entry) => entry.unsolvedCount > 0)
+        .sort((a, b) => {
+          if (a.unsolvedCount !== b.unsolvedCount) return b.unsolvedCount - a.unsolvedCount;
+          if (a.lastAttemptAtMs !== b.lastAttemptAtMs) {
+            return b.lastAttemptAtMs - a.lastAttemptAtMs;
+          }
+          return a.pattern.id - b.pattern.id;
+        })
+        .slice(0, 10)
+        .map((entry) => ({
+          patternId: entry.pattern.id,
+          word: entry.pattern.word,
+          unsolvedCount: entry.unsolvedCount,
+          lastAttemptAt: new Date(entry.lastAttemptAtMs).toISOString(),
+        }));
+
+      return {
+        byLength,
+        byTag,
+        mostMissed,
+        untaggedWords: patterns.filter((pattern) => pattern.tag === null).length,
+      };
     },
   };
 }

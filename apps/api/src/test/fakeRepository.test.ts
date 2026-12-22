@@ -406,3 +406,294 @@ describe('createFakeRepository createAttempt', () => {
     expect(await repository.listAttempts()).toHaveLength(1);
   });
 });
+
+describe('createFakeRepository getStats', () => {
+  it('returns empty stats for an empty repository', async () => {
+    const repository = createFakeRepository();
+
+    await expect(repository.getStats()).resolves.toEqual({
+      byLength: [],
+      byTag: [],
+      mostMissed: [],
+      untaggedWords: 0,
+    });
+  });
+
+  it('groups by length and tag with ordering, rounding and untagged words included in byLength', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [
+        pattern({ id: 1, word: 'AT', length: 2, tag: null }),
+        pattern({ id: 2, word: 'EAT', length: 3, tag: 'a-tag' }),
+        pattern({ id: 3, word: 'TEA', length: 3, tag: null }),
+        pattern({ id: 4, word: 'ABLE', length: 4, tag: 'b-tag' }),
+        pattern({ id: 5, word: 'SLATE', length: 5, tag: null }),
+      ],
+      initialAttempts: [
+        attempt({
+          id: 1,
+          attemptId: 'a1',
+          patternId: 1,
+          solved: true,
+          solveTimeMs: 1000,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        }),
+        attempt({
+          id: 2,
+          attemptId: 'a2',
+          patternId: 1,
+          solved: false,
+          solveTimeMs: 700000,
+          createdAt: '2026-01-03T00:00:00.000Z',
+        }),
+        attempt({
+          id: 3,
+          attemptId: 'a3',
+          patternId: 2,
+          solved: true,
+          solveTimeMs: 2,
+          createdAt: '2026-01-04T00:00:00.000Z',
+        }),
+        attempt({
+          id: 4,
+          attemptId: 'a4',
+          patternId: 2,
+          solved: true,
+          solveTimeMs: 3,
+          createdAt: '2026-01-04T00:00:00.000Z',
+        }),
+        attempt({
+          id: 5,
+          attemptId: 'a5',
+          patternId: 3,
+          solved: false,
+          solveTimeMs: 900,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        }),
+        attempt({
+          id: 6,
+          attemptId: 'a6',
+          patternId: 4,
+          solved: false,
+          solveTimeMs: 500,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        }),
+      ],
+    });
+
+    const stats = await repository.getStats();
+
+    expect(stats.byLength).toEqual([
+      { length: 2, attempts: 2, solved: 1, accuracy: 0.5, averageSolveTimeMs: 1000 },
+      { length: 3, attempts: 3, solved: 2, accuracy: 0.667, averageSolveTimeMs: 3 },
+      { length: 4, attempts: 1, solved: 0, accuracy: 0, averageSolveTimeMs: null },
+    ]);
+    expect(stats.byTag).toEqual([
+      { tag: 'a-tag', attempts: 2, solved: 2, accuracy: 1, averageSolveTimeMs: 3 },
+      { tag: 'b-tag', attempts: 1, solved: 0, accuracy: 0, averageSolveTimeMs: null },
+    ]);
+    expect(stats.untaggedWords).toBe(3);
+
+    const again = await repository.getStats();
+    expect(again).toEqual(stats);
+    expect(again.byLength).not.toBe(stats.byLength);
+    expect(again.byTag).not.toBe(stats.byTag);
+    expect(again.mostMissed).not.toBe(stats.mostMissed);
+  });
+
+  it('orders tags by ASCII code unit and excludes untagged words from byTag', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [
+        pattern({ id: 1, word: 'AT', length: 2, tag: 'b' }),
+        pattern({ id: 2, word: 'EAT', length: 3, tag: 'ab' }),
+        pattern({ id: 3, word: 'TEA', length: 3, tag: 'a-b' }),
+        pattern({ id: 4, word: 'ABLE', length: 4, tag: null }),
+      ],
+      initialAttempts: [
+        attempt({ id: 1, attemptId: 'a1', patternId: 1, solveTimeMs: 30 }),
+        attempt({ id: 2, attemptId: 'a2', patternId: 2, solveTimeMs: 20 }),
+        attempt({ id: 3, attemptId: 'a3', patternId: 3, solveTimeMs: 10 }),
+        attempt({ id: 4, attemptId: 'a4', patternId: 4, solveTimeMs: 40 }),
+      ],
+    });
+
+    const stats = await repository.getStats();
+
+    expect(stats.byTag).toEqual([
+      { tag: 'a-b', attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 10 },
+      { tag: 'ab', attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 20 },
+      { tag: 'b', attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 30 },
+    ]);
+    expect(stats.byLength).toEqual([
+      { length: 2, attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 30 },
+      { length: 3, attempts: 2, solved: 2, accuracy: 1, averageSolveTimeMs: 15 },
+      { length: 4, attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 40 },
+    ]);
+  });
+
+  it('orders mostMissed with tie-breaks, latest attempt of any result and a top-10 limit', async () => {
+    const words = [
+      'AT',
+      'EAT',
+      'TEA',
+      'ATE',
+      'LATE',
+      'TALE',
+      'SLATE',
+      'STALE',
+      'LEAST',
+      'STEAL',
+      'TALES',
+      'LATER',
+      'ALERT',
+    ];
+    const attempts: SolveAttempt[] = [];
+    let nextAttemptId = 0;
+    function addAttempt(patternId: number, solved: boolean, createdAt: string) {
+      nextAttemptId += 1;
+      attempts.push(
+        attempt({
+          id: nextAttemptId,
+          attemptId: `attempt-${nextAttemptId}`,
+          patternId,
+          solved,
+          createdAt,
+        }),
+      );
+    }
+
+    addAttempt(1, false, '2026-01-01T00:00:00.000Z');
+    addAttempt(1, false, '2026-01-02T00:00:00.000Z');
+    addAttempt(1, false, '2026-01-05T00:00:00.000Z');
+
+    addAttempt(2, false, '2026-01-02T05:00:00+02:00');
+    addAttempt(2, false, '2026-01-01T00:00:00.000Z');
+    addAttempt(2, true, '2026-01-10T02:00:00+02:00');
+
+    addAttempt(3, false, '2026-01-03T00:00:00.000Z');
+    addAttempt(3, false, '2026-01-08T00:00:00.000Z');
+    addAttempt(3, true, '2026-01-01T00:00:00.000Z');
+
+    addAttempt(4, false, '2026-01-08T00:00:00.000Z');
+    addAttempt(4, false, '2026-01-02T00:00:00.000Z');
+
+    for (const patternId of [5, 6, 7, 8, 9, 10, 11, 12]) {
+      addAttempt(patternId, false, '2026-01-01T00:00:00.000Z');
+    }
+    addAttempt(13, true, '2026-02-01T00:00:00.000Z');
+
+    const repository = createFakeRepository({
+      initialPatterns: words.map((word, index) =>
+        pattern({ id: index + 1, word, length: word.length }),
+      ),
+      initialAttempts: attempts,
+    });
+
+    const stats = await repository.getStats();
+
+    expect(stats.mostMissed).toEqual([
+      { patternId: 1, word: 'AT', unsolvedCount: 3, lastAttemptAt: '2026-01-05T00:00:00.000Z' },
+      { patternId: 2, word: 'EAT', unsolvedCount: 2, lastAttemptAt: '2026-01-10T00:00:00.000Z' },
+      { patternId: 3, word: 'TEA', unsolvedCount: 2, lastAttemptAt: '2026-01-08T00:00:00.000Z' },
+      { patternId: 4, word: 'ATE', unsolvedCount: 2, lastAttemptAt: '2026-01-08T00:00:00.000Z' },
+      { patternId: 5, word: 'LATE', unsolvedCount: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' },
+      { patternId: 6, word: 'TALE', unsolvedCount: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' },
+      { patternId: 7, word: 'SLATE', unsolvedCount: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' },
+      { patternId: 8, word: 'STALE', unsolvedCount: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' },
+      { patternId: 9, word: 'LEAST', unsolvedCount: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' },
+      { patternId: 10, word: 'STEAL', unsolvedCount: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' },
+    ]);
+  });
+
+  it('counts saved untagged words with and without attempts', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [
+        pattern({ id: 1, word: 'AT', length: 2, tag: null }),
+        pattern({ id: 2, word: 'EAT', length: 3, tag: null }),
+        pattern({ id: 3, word: 'TEA', length: 3, tag: 'tagged' }),
+        pattern({ id: 4, word: 'LATE', length: 4, tag: 'tagged' }),
+        pattern({ id: 5, word: 'TALE', length: 4, tag: null }),
+      ],
+      initialAttempts: [
+        attempt({ id: 1, attemptId: 'a1', patternId: 1, solved: true }),
+        attempt({ id: 2, attemptId: 'a2', patternId: 3, solved: true }),
+        attempt({ id: 3, attemptId: 'a3', patternId: 5, solved: false }),
+      ],
+    });
+
+    expect((await repository.getStats()).untaggedWords).toBe(3);
+
+    await repository.createPattern({ word: 'AB', clueNote: null, tag: null });
+    expect((await repository.getStats()).untaggedWords).toBe(4);
+  });
+
+  it('ignores orphan attempts that have no matching saved word', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [pattern({ id: 1, word: 'AT', length: 2, tag: null })],
+      initialAttempts: [
+        attempt({ id: 1, attemptId: 'orphan', patternId: 999, solved: false }),
+      ],
+    });
+
+    await expect(repository.getStats()).resolves.toEqual({
+      byLength: [],
+      byTag: [],
+      mostMissed: [],
+      untaggedWords: 1,
+    });
+  });
+
+  it('removes a deleted pattern and its attempts from stats', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [
+        pattern({ id: 1, word: 'SLATE', length: 5, tag: null }),
+        pattern({ id: 2, word: 'EAT', length: 3, tag: 'keep' }),
+      ],
+      initialAttempts: [
+        attempt({
+          id: 1,
+          attemptId: 'a1',
+          patternId: 1,
+          solved: false,
+          solveTimeMs: 100,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        }),
+        attempt({
+          id: 2,
+          attemptId: 'a2',
+          patternId: 1,
+          solved: true,
+          solveTimeMs: 200,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        }),
+        attempt({
+          id: 3,
+          attemptId: 'a3',
+          patternId: 2,
+          solved: true,
+          solveTimeMs: 500,
+          createdAt: '2026-01-03T00:00:00.000Z',
+        }),
+      ],
+    });
+
+    const before = await repository.getStats();
+    expect(before.byLength).toEqual([
+      { length: 3, attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 500 },
+      { length: 5, attempts: 2, solved: 1, accuracy: 0.5, averageSolveTimeMs: 200 },
+    ]);
+    expect(before.mostMissed).toEqual([
+      { patternId: 1, word: 'SLATE', unsolvedCount: 1, lastAttemptAt: '2026-01-02T00:00:00.000Z' },
+    ]);
+    expect(before.untaggedWords).toBe(1);
+
+    await expect(repository.deletePattern('1')).resolves.toBe(true);
+
+    const after = await repository.getStats();
+    expect(after).toEqual({
+      byLength: [{ length: 3, attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 500 }],
+      byTag: [{ tag: 'keep', attempts: 1, solved: 1, accuracy: 1, averageSolveTimeMs: 500 }],
+      mostMissed: [],
+      untaggedWords: 0,
+    });
+  });
+});

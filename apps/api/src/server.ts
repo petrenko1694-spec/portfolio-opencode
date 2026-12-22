@@ -9,11 +9,13 @@ import { readStarterPack } from './db/starterPack.ts';
 import { readDictionaryWords } from './dictionary.ts';
 import { createPostgresAttemptsRepository } from './repositories/attempts.ts';
 import { createPostgresPatternsRepository } from './repositories/patterns.ts';
+import { createPostgresStatsRepository } from './repositories/stats.ts';
 import type { Repository } from './repositories/types.ts';
 
 const repository: Repository = {
   ...createPostgresPatternsRepository(getPool, readStarterPack()),
   ...createPostgresAttemptsRepository(getPool),
+  ...createPostgresStatsRepository(getPool),
 };
 
 // The Express app is exported so tests can call it without opening a network port.

@@ -1,5 +1,5 @@
 ---
-description: Run lint, type checks, tests, build and E2E, then review the changes against the requirements
+description: Run lint, type checks, tests, build, E2E and database tests, then review the changes against the requirements
 agent: build
 ---
 
@@ -22,11 +22,12 @@ Run each check from the repository root, one by one, and record the real result.
 3. Unit tests: `npm run test`
 4. Build: `npm run build`
 5. End-to-end tests: `npm run test:e2e`. If it fails because the Playwright browser is not installed, report it as NOT RUN and tell me to run `npm run test:e2e:install`.
+6. Database tests: `npm run test:db`. If it fails because `TEST_DATABASE_URL` is missing, report it as NOT RUN and explain that the test database must be configured.
 
 Then review the work:
 
-6. Read `docs/requirements.md` and check the implementation against its user stories and acceptance criteria. List which criteria are met, partly met or not met.
-7. If there are code changes, ask the `reviewer` subagent to review them. Give it the list of changed files and the results of steps 1–5.
+7. Read `docs/requirements.md` and check the implementation against its user stories and acceptance criteria. List which criteria are met, partly met or not met.
+8. If there are code changes, ask the `reviewer` subagent to review them. Give it the list of changed files and the results of steps 1–6.
 
 Report in this format:
 
