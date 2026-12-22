@@ -2,16 +2,8 @@ import { useEffect, useState } from 'react';
 import SolverPage from './views/SolverPage.tsx';
 import DeckPage from './views/DeckPage.tsx';
 import PracticeDrillPage from './views/PracticeDrillPage.tsx';
+import StatsPage from './views/StatsPage.tsx';
 import { navigation, parseViewHash, type ViewName } from './lib/route.ts';
-
-function StatsPlaceholderPage() {
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-      <h1 className="text-2xl font-bold tracking-tight text-slate-950">Stats</h1>
-      <p className="mt-3 text-slate-600">This view is coming soon.</p>
-    </section>
-  );
-}
 
 export default function App() {
   const [activeView, setActiveView] = useState<ViewName>(() => parseViewHash(window.location.hash));
@@ -55,7 +47,7 @@ export default function App() {
         ) : activeView === 'practice' ? (
           <PracticeDrillPage />
         ) : (
-          <StatsPlaceholderPage />
+          <StatsPage />
         )}
       </main>
     </div>

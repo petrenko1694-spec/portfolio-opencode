@@ -5,6 +5,7 @@ import { createAttemptsRouter } from './routes/attempts.ts';
 import { createDrillRouter } from './routes/drill.ts';
 import { createPatternsRouter } from './routes/patterns.ts';
 import { createSearchRouter } from './routes/search.ts';
+import { createStatsRouter } from './routes/stats.ts';
 import { versionRouter } from './routes/version.ts';
 
 export interface CreateAppOptions {
@@ -46,6 +47,7 @@ export function createApp({ repository, dictionaryWords }: CreateAppOptions): Ex
   app.use('/api', createPatternsRouter(repository));
   app.use('/api', createDrillRouter(repository));
   app.use('/api', createAttemptsRouter(repository));
+  app.use('/api', createStatsRouter(repository));
 
   // Every unknown /api route returns the documented JSON 404 instead of Express's HTML page.
   app.use('/api', (request, response) => {

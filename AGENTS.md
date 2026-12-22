@@ -54,6 +54,7 @@ npm run lint        # ESLint for both apps
 npm run typecheck   # TypeScript for both apps and e2e
 npm run test        # Vitest unit tests for both apps
 npm run build       # production builds
+npm run test:db     # real-Postgres tests (required for backend changes; needs TEST_DATABASE_URL)
 npm run test:e2e    # Playwright (starts both servers automatically)
 npm run verify      # lint + typecheck + test + build
 ```
@@ -63,6 +64,6 @@ Use `-w apps/web` or `-w apps/api` to run a script for one app only. Do not run 
 ## After implementing
 
 - Update the relevant files in `docs/architecture/` after significant changes (new endpoints, data model, storage, folder structure, dependencies): `README.md`, `data-model.md`, `backend.md`, `frontend.md`, and new entries in `decisions.md`.
-- Run the relevant verification commands and fix failures you caused.
+- Run the relevant verification commands and fix failures you caused. For backend changes, also run `npm run test:db` (requires `TEST_DATABASE_URL`).
 - Report honestly: list the commands you ran with their real results. Never claim tests passed unless you ran them. Clearly state anything incomplete, skipped or failing.
 - Do not commit or push unless the user asks. Never run `git push`.

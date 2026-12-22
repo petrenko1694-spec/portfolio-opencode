@@ -109,7 +109,7 @@ Run from the repository root.
 | `npm run lint` | Run ESLint in both apps |
 | `npm run typecheck` | Run TypeScript checks in both apps and `e2e/` |
 | `npm run test` | Run Vitest unit tests in both apps |
-| `npm run test:db` | Run real-Postgres tests (requires `TEST_DATABASE_URL`) |
+| `npm run test:db` | Run real-Postgres tests (requires `TEST_DATABASE_URL`; run for backend changes) |
 | `npm run db:seed` | Apply migrations if needed and seed the Starter Pack once |
 | `npm run db:reset` | Drop all app tables on the test database (`TEST_DATABASE_URL`) |
 | `npm run test:e2e` | Reset the test database and run Playwright end-to-end tests |
@@ -117,6 +117,8 @@ Run from the repository root.
 | `npm run verify` | lint + typecheck + test + build |
 
 Per app: add `-w apps/web` or `-w apps/api`, for example `npm run test -w apps/api`.
+
+For backend or repository changes, run `npm run test:db` (with `TEST_DATABASE_URL` set through `.env` or the environment) in addition to `npm run verify`.
 
 Other app scripts: `npm run test:watch -w apps/web` (re-run tests on save), `npm run preview -w apps/web` (serve the built frontend), `npm run start -w apps/api` (run the built API from `dist/`).
 

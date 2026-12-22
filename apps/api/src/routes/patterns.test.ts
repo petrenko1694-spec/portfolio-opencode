@@ -26,6 +26,9 @@ function createFailingRepository(): Repository {
     async createAttempt() {
       throw new Error('database unavailable');
     },
+    async getStats() {
+      throw new Error('database unavailable');
+    },
   };
 }
 

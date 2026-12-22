@@ -10,7 +10,7 @@ These docs record **how** the application is built and **why**. Keep them short 
 
 ## Current implementation
 
-The MVP is being implemented in slices. The API supports version, search, pattern list/create/delete, drill top-up, and idempotent attempt endpoints; the frontend has hash navigation, Solver, Deck, and Practice Drill. Stats remains a placeholder. See `backend.md`, `frontend.md`, and `docs/requirements.md` for implemented and remaining scope.
+The MVP is implemented in slices. The API supports version, search, pattern list/create/delete, drill top-up, idempotent attempt, and stats endpoints; the frontend has hash navigation and the Solver, Deck, Practice Drill, and Stats views. See `backend.md`, `frontend.md`, and `docs/requirements.md` for the endpoints, conventions, and acceptance criteria.
 
 | Part | Location | Technology |
 | --- | --- | --- |

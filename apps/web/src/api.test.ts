@@ -3,6 +3,7 @@ import {
   ApiError,
   deletePattern,
   fetchPatterns,
+  fetchStats,
   saveAttempt,
   savePattern,
   searchWords,
@@ -172,6 +173,29 @@ describe('API client', () => {
       message: 'Not found',
     });
     expect(fetchMock).toHaveBeenCalledWith('/api/patterns/12', { method: 'DELETE' });
+  });
+
+  it('forwards AbortSignals and returns stats', async () => {
+    const stats = {
+      byLength: [{ length: 2, attempts: 2, solved: 1, accuracy: 0.5, averageSolveTimeMs: 2000 }],
+      byTag: [{ tag: 'alpha', attempts: 2, solved: 1, accuracy: 0.5, averageSolveTimeMs: 2000 }],
+      mostMissed: [
+        {
+          patternId: 4,
+          word: 'QXZ',
+          unsolvedCount: 1,
+          lastAttemptAt: '2026-12-21T10:00:03.000Z',
+        },
+      ],
+      untaggedWords: 3,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(stats));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    await expect(fetchStats(controller.signal)).resolves.toEqual(stats);
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/stats', { signal: controller.signal });
   });
 
   it('throws an ApiError with the status and API error details', async () => {
