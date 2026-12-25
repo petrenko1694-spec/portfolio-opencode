@@ -1,6 +1,6 @@
 # Smart Review Queue
 
-> **Status:** planned — do not implement as part of the MVP.
+> **Status:** in progress — the contracted behavior is in `docs/requirements.md` §5.7 (Story 6) and `docs/glossary.md`; the contract supersedes this sketch where they differ (for example, `solveTimeMs` does not affect the schedule, and the due response also returns `dueCount`). Not yet implemented.
 
 Once the core loop works end to end, the highest-value next addition is a **Smart Review Queue** using Leitner box scheduling.
 
