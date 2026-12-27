@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   deletePattern,
+  fetchDueQueue,
   fetchPatterns,
   fetchStats,
   saveAttempt,
@@ -49,6 +50,8 @@ describe('API client', () => {
       clueNote: null,
       tag: null,
       createdAt: '2026-12-18T00:00:00.000Z',
+      boxLevel: 1,
+      nextReviewAt: '2026-12-18T00:00:00.000Z',
     };
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ pattern }, 201));
     vi.stubGlobal('fetch', fetchMock);
@@ -82,6 +85,8 @@ describe('API client', () => {
         clueNote: null,
         tag: null,
         createdAt: '2026-12-20T00:00:00.000Z',
+        boxLevel: 1,
+        nextReviewAt: '2026-12-20T00:00:00.000Z',
       },
     ];
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ added }, 201));
@@ -94,6 +99,31 @@ describe('API client', () => {
       method: 'POST',
       signal: controller.signal,
     });
+  });
+
+  it('loads the due queue with an AbortSignal', async () => {
+    const dueQueue = {
+      patterns: [
+        {
+          id: 3,
+          word: 'SLATE',
+          length: 5,
+          clueNote: null,
+          tag: null,
+          createdAt: '2026-12-20T00:00:00.000Z',
+          boxLevel: 1,
+          nextReviewAt: '2026-12-20T00:00:00.000Z',
+        },
+      ],
+      dueCount: 3,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(dueQueue));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    await expect(fetchDueQueue(controller.signal)).resolves.toEqual(dueQueue);
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/drill/due', { signal: controller.signal });
   });
 
   it('posts an attempt payload and accepts both 200 and 201 confirmations', async () => {

@@ -15,13 +15,16 @@ const starterPack: StarterPackWord[] = [
 ];
 
 function pattern(overrides: Partial<WordPattern>): WordPattern {
+  const createdAt = overrides.createdAt ?? '2026-01-01T00:00:00.000Z';
   return {
     id: 1,
     word: 'SLATE',
     length: 5,
     clueNote: null,
     tag: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
+    createdAt,
+    boxLevel: 1,
+    nextReviewAt: createdAt,
     ...overrides,
   };
 }
@@ -87,8 +90,15 @@ describe('POST /api/drill/top-up', () => {
         createdAt: expect.stringMatching(
           /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
         ),
+        boxLevel: 1,
+        nextReviewAt: expect.stringMatching(
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+        ),
       })),
     );
+    for (const saved of response.body.added as WordPattern[]) {
+      expect(saved.nextReviewAt).toBe(saved.createdAt);
+    }
     expect(await repository.listPatterns()).toHaveLength(5);
     expect((await repository.listPatterns()).map(({ word }) => word)).not.toContain('LATER');
   });
@@ -191,7 +201,9 @@ describe('POST /api/drill/top-up', () => {
       length: 5,
       clueNote: 'Common 5-letter opener',
       tag: 'anagram-family',
+      boxLevel: 1,
     });
+    expect(response.body.added[0].nextReviewAt).toBe(response.body.added[0].createdAt);
     expect(await repository.listAttempts()).toEqual([]);
   });
 
@@ -269,5 +281,162 @@ describe('POST /api/drill/top-up', () => {
 
     expectError(response, 500, 'internal_error');
     expect(await repository.listPatterns()).toEqual([]);
+  });
+});
+
+describe('GET /api/drill/due', () => {
+  const now = new Date('2026-06-01T12:00:00.000Z');
+  const clock = () => new Date(now);
+
+  it('returns an empty due queue when no words are saved', async () => {
+    const { api } = createTestApi({ clock });
+
+    const response = await request(api).get('/api/drill/due');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ patterns: [], dueCount: 0 });
+  });
+
+  it('returns due patterns ordered by boxLevel, nextReviewAt and id, excluding future words', async () => {
+    const { api } = createTestApi({
+      clock,
+      initialPatterns: [
+        pattern({
+          id: 1,
+          word: 'AT',
+          length: 2,
+          boxLevel: 2,
+          nextReviewAt: '2026-06-01T11:00:00.000Z',
+        }),
+        pattern({
+          id: 2,
+          word: 'EAT',
+          length: 3,
+          boxLevel: 1,
+          nextReviewAt: '2026-06-01T12:00:00.000Z',
+        }),
+        pattern({
+          id: 3,
+          word: 'TEA',
+          length: 3,
+          boxLevel: 1,
+          nextReviewAt: '2026-06-01T11:00:00.000Z',
+        }),
+        pattern({
+          id: 4,
+          word: 'LATE',
+          length: 4,
+          boxLevel: 1,
+          nextReviewAt: '2026-06-01T12:00:00.001Z',
+        }),
+        pattern({
+          id: 5,
+          word: 'TALE',
+          length: 4,
+          boxLevel: 3,
+          nextReviewAt: '2026-06-01T11:00:00.000Z',
+        }),
+        pattern({
+          id: 6,
+          word: 'SLATE',
+          length: 5,
+          boxLevel: 1,
+          nextReviewAt: '2026-06-01T11:00:00.000Z',
+        }),
+      ],
+    });
+
+    const response = await request(api).get('/api/drill/due');
+
+    expect(response.status).toBe(200);
+    expect(response.body.dueCount).toBe(5);
+    expect((response.body.patterns as WordPattern[]).map(({ id }) => id)).toEqual([
+      3, 6, 2, 1, 5,
+    ]);
+    expect(response.body.patterns[0]).toMatchObject({
+      id: 3,
+      word: 'TEA',
+      length: 3,
+      clueNote: null,
+      tag: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      boxLevel: 1,
+      nextReviewAt: '2026-06-01T11:00:00.000Z',
+    });
+  });
+
+  it('ignores unknown query parameters and is read-only', async () => {
+    const { api, repository } = createTestApi({
+      clock,
+      initialPatterns: [
+        pattern({ id: 1, word: 'SLATE', length: 5, nextReviewAt: '2026-06-01T11:00:00.000Z' }),
+      ],
+    });
+    const before = await repository.listPatterns();
+
+    const plain = await request(api).get('/api/drill/due');
+    const withQuery = await request(api).get('/api/drill/due?mask=_A__T&letters=AE&extra=1');
+
+    expect(withQuery.status).toBe(200);
+    expect(withQuery.body).toEqual(plain.body);
+    expect(await repository.listPatterns()).toEqual(before);
+    expect(await repository.listAttempts()).toEqual([]);
+  });
+
+  it('returns at most 10 patterns and counts every due word beyond the limit', async () => {
+    const words = ['AT', 'EAT', 'TEA', 'ABLE', 'LATE', 'TALE', 'SLATE', 'STALE', 'LEAST', 'STEAL', 'TALES', 'LATER'];
+    const initialPatterns = words.map((word, index) =>
+      pattern({
+        id: index + 1,
+        word,
+        length: word.length,
+        boxLevel: 1,
+        nextReviewAt: new Date(now.getTime() - (words.length - index) * 60_000).toISOString(),
+      }),
+    );
+    const { api } = createTestApi({ clock, initialPatterns });
+
+    const response = await request(api).get('/api/drill/due');
+
+    expect(response.status).toBe(200);
+    expect(response.body.dueCount).toBe(12);
+    expect(response.body.patterns).toHaveLength(10);
+    expect((response.body.patterns as WordPattern[]).map(({ id }) => id)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+  });
+
+  it('returns 404 not_found for other methods on /api/drill/due', async () => {
+    const { api } = createTestApi({ clock });
+
+    expectError(await request(api).post('/api/drill/due'), 404, 'not_found');
+    expectError(await request(api).put('/api/drill/due'), 404, 'not_found');
+    expectError(await request(api).patch('/api/drill/due'), 404, 'not_found');
+    expectError(await request(api).delete('/api/drill/due'), 404, 'not_found');
+
+    const options = await request(api).options('/api/drill/due');
+    expectError(options, 404, 'not_found');
+    expect(options.headers['content-type']).toMatch(/application\/json/);
+
+    const head = await request(api).head('/api/drill/due');
+    expect(head.status).toBe(404);
+    expect(head.headers['content-type']).toMatch(/application\/json/);
+    expect(head.text).toBeUndefined();
+  });
+
+  it('returns 500 internal_error when the repository fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fake = createFakeRepository({ clock, starterPack });
+    const repository: Repository = {
+      ...fake,
+      async getDueQueue() {
+        throw new Error('database unavailable');
+      },
+    };
+    const api = createApp({ repository, dictionaryWords });
+
+    const response = await request(api).get('/api/drill/due');
+
+    expectError(response, 500, 'internal_error');
   });
 });

@@ -6,13 +6,16 @@ import { dictionaryWords } from '../test/dictionary.ts';
 import { createFakeRepository, type FakeRepositoryOptions } from '../test/fakeRepository.ts';
 
 function pattern(overrides: Partial<WordPattern> = {}): WordPattern {
+  const createdAt = overrides.createdAt ?? '2026-01-01T00:00:00.000Z';
   return {
     id: 1,
     word: 'AT',
     length: 2,
     clueNote: null,
     tag: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
+    createdAt,
+    boxLevel: 1,
+    nextReviewAt: createdAt,
     ...overrides,
   };
 }

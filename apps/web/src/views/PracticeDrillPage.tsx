@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ApiError, fetchPatterns, saveAttempt, topUpDrill, type AttemptInput, type WordPattern } from '../api.ts';
+import {
+  ApiError,
+  fetchDueQueue,
+  fetchPatterns,
+  saveAttempt,
+  topUpDrill,
+  type AttemptInput,
+  type WordPattern,
+} from '../api.ts';
 import StatusMessage from '../components/StatusMessage.tsx';
 import {
   buildDrillSession,
+  buildDueQueueSession,
   calculateSolveTimeMs,
   createAttemptInput,
   normalizeAnswer,
   type DrillQuestion,
 } from '../lib/drill.ts';
 
-type PreparationError = 'load' | 'top-up' | 'not-enough';
+type PracticeMode = 'due' | 'free';
+type PreparationError = 'due' | 'load' | 'top-up' | 'not-enough';
+type ModeLoadStatus = 'loading' | 'ready' | 'error';
 type SubmissionPhase = 'saving' | 'error' | 'deleted' | 'confirmed';
 
 interface QuestionSubmission {
@@ -19,16 +30,17 @@ interface QuestionSubmission {
 }
 
 type DrillState =
-  | { kind: 'start'; error: PreparationError | null }
+  | { kind: 'start'; error: PreparationError | null; retryMode: PracticeMode | null }
   | { kind: 'preparing' }
   | {
       kind: 'question';
+      mode: PracticeMode;
       questions: DrillQuestion[];
       index: number;
       correctCount: number;
       submission: QuestionSubmission | null;
     }
-  | { kind: 'summary'; correctCount: number };
+  | { kind: 'summary'; mode: PracticeMode; correctCount: number };
 
 const buttonClassName =
   'rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-400';
@@ -40,14 +52,26 @@ const inputClassName =
 interface PracticeDrillPageProps {
   rng?: () => number;
   now?: () => number;
+  onAttemptConfirmed?: () => void;
 }
 
 function readMonotonicTime() {
   return performance.now();
 }
 
-export default function PracticeDrillPage({ rng = Math.random, now = readMonotonicTime }: PracticeDrillPageProps) {
-  const [state, setState] = useState<DrillState>({ kind: 'start', error: null });
+export default function PracticeDrillPage({
+  rng = Math.random,
+  now = readMonotonicTime,
+  onAttemptConfirmed,
+}: PracticeDrillPageProps) {
+  const [state, setState] = useState<DrillState>({
+    kind: 'start',
+    error: null,
+    retryMode: null,
+  });
+  const [modeStatus, setModeStatus] = useState<ModeLoadStatus>('loading');
+  const [selectedMode, setSelectedMode] = useState<PracticeMode>('free');
+  const [dueDisabled, setDueDisabled] = useState(false);
   const [answer, setAnswer] = useState('');
   const [answerError, setAnswerError] = useState(false);
   const requestId = useRef(0);
@@ -57,68 +81,194 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
   const aliveRef = useRef(false);
   const timerRef = useRef<{ question: DrillQuestion; startedAt: number } | null>(null);
   const submissionLockRef = useRef<{ question: DrillQuestion; payload: AttemptInput } | null>(null);
+  const modeRequestIdRef = useRef(0);
+  const modeAbortRef = useRef<AbortController | null>(null);
 
-  const prepareDrill = useCallback(async () => {
-    if (preparingRef.current) return;
-    preparingRef.current = true;
-    controllerRef.current?.abort();
-
+  const loadModes = useCallback(async () => {
+    modeAbortRef.current?.abort();
     const controller = new AbortController();
-    controllerRef.current = controller;
-    const currentRequestId = ++requestId.current;
-    const isStale = () => controller.signal.aborted || currentRequestId !== requestId.current;
-
-    setState({ kind: 'preparing' });
-    setAnswer('');
-    setAnswerError(false);
-    submissionLockRef.current = null;
-    timerRef.current = null;
+    modeAbortRef.current = controller;
+    const currentRequestId = ++modeRequestIdRef.current;
+    const isStale = () =>
+      controller.signal.aborted || currentRequestId !== modeRequestIdRef.current;
 
     try {
-      let deckPatterns: WordPattern[];
-      try {
-        deckPatterns = (await fetchPatterns(controller.signal)).patterns;
-      } catch {
-        if (isStale()) return;
-        setState({ kind: 'start', error: 'load' });
-        return;
-      }
+      const queue = await fetchDueQueue(controller.signal);
       if (isStale()) return;
 
-      if (deckPatterns.length < 5) {
-        try {
-          await topUpDrill(controller.signal);
-        } catch {
+      const hasDueWords = queue.dueCount > 0;
+      setDueDisabled(!hasDueWords);
+      setSelectedMode(hasDueWords ? 'due' : 'free');
+      setModeStatus('ready');
+    } catch {
+      if (isStale()) return;
+      setModeStatus('error');
+    } finally {
+      if (currentRequestId === modeRequestIdRef.current && modeAbortRef.current === controller) {
+        modeAbortRef.current = null;
+      }
+    }
+  }, []);
+
+  const prepareDrill = useCallback(
+    async (mode: PracticeMode) => {
+      if (preparingRef.current) return;
+      preparingRef.current = true;
+      controllerRef.current?.abort();
+
+      const controller = new AbortController();
+      controllerRef.current = controller;
+      const currentRequestId = ++requestId.current;
+      const isStale = () => controller.signal.aborted || currentRequestId !== requestId.current;
+
+      setState({ kind: 'preparing' });
+      setAnswer('');
+      setAnswerError(false);
+      submissionLockRef.current = null;
+      timerRef.current = null;
+
+      const fail = (error: PreparationError) => {
+        if (isStale()) return;
+        setState({
+          kind: 'start',
+          error,
+          retryMode: error === 'not-enough' ? null : mode,
+        });
+      };
+
+      try {
+        if (mode === 'free') {
+          let deckPatterns: WordPattern[];
+          try {
+            deckPatterns = (await fetchPatterns(controller.signal)).patterns;
+          } catch {
+            fail('load');
+            return;
+          }
           if (isStale()) return;
-          setState({ kind: 'start', error: 'top-up' });
+
+          if (deckPatterns.length < 5) {
+            try {
+              await topUpDrill(controller.signal);
+            } catch {
+              fail('top-up');
+              return;
+            }
+            if (isStale()) return;
+
+            try {
+              deckPatterns = (await fetchPatterns(controller.signal)).patterns;
+            } catch {
+              fail('load');
+              return;
+            }
+            if (isStale()) return;
+          }
+
+          const questions = buildDrillSession(deckPatterns, rng);
+          if (questions.length < 5) {
+            fail('not-enough');
+            return;
+          }
+
+          setState({
+            kind: 'question',
+            mode,
+            questions,
+            index: 0,
+            correctCount: 0,
+            submission: null,
+          });
           return;
         }
-        if (isStale()) return;
 
+        let duePatterns: WordPattern[];
+        let dueCount: number;
+        try {
+          const queue = await fetchDueQueue(controller.signal);
+          if (isStale()) return;
+          duePatterns = queue.patterns;
+          dueCount = queue.dueCount;
+        } catch {
+          fail('due');
+          return;
+        }
+
+        if (dueCount === 0 || duePatterns.length === 0) {
+          setDueDisabled(true);
+          setSelectedMode('free');
+          setState({ kind: 'start', error: null, retryMode: null });
+          return;
+        }
+
+        if (duePatterns.length >= 5) {
+          const questions = buildDueQueueSession(duePatterns, [], rng);
+          if (questions.length < 5) {
+            fail('not-enough');
+            return;
+          }
+
+          setState({
+            kind: 'question',
+            mode,
+            questions,
+            index: 0,
+            correctCount: 0,
+            submission: null,
+          });
+          return;
+        }
+
+        let deckPatterns: WordPattern[];
         try {
           deckPatterns = (await fetchPatterns(controller.signal)).patterns;
         } catch {
-          if (isStale()) return;
-          setState({ kind: 'start', error: 'load' });
+          fail('load');
           return;
         }
         if (isStale()) return;
-      }
 
-      const questions = buildDrillSession(deckPatterns, rng);
-      if (questions.length < 5) {
-        setState({ kind: 'start', error: 'not-enough' });
-        return;
-      }
+        if (deckPatterns.length < 5) {
+          try {
+            await topUpDrill(controller.signal);
+          } catch {
+            fail('top-up');
+            return;
+          }
+          if (isStale()) return;
 
-      setState({ kind: 'question', questions, index: 0, correctCount: 0, submission: null });
-    } finally {
-      if (currentRequestId === requestId.current) {
-        preparingRef.current = false;
-        controllerRef.current = null;
+          try {
+            deckPatterns = (await fetchPatterns(controller.signal)).patterns;
+          } catch {
+            fail('load');
+            return;
+          }
+          if (isStale()) return;
+        }
+
+        const questions = buildDueQueueSession(duePatterns, deckPatterns, rng);
+        if (questions.length < 5) {
+          fail('not-enough');
+          return;
+        }
+
+        setState({
+          kind: 'question',
+          mode,
+          questions,
+          index: 0,
+          correctCount: 0,
+          submission: null,
+        });
+      } finally {
+        if (currentRequestId === requestId.current) {
+          preparingRef.current = false;
+          controllerRef.current = null;
+        }
       }
-    }
-  }, [rng]);
+    },
+    [rng],
+  );
 
   useEffect(() => {
     aliveRef.current = true;
@@ -130,6 +280,15 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
       preparingRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    void loadModes();
+    return () => {
+      modeAbortRef.current?.abort();
+      modeAbortRef.current = null;
+      modeRequestIdRef.current += 1;
+    };
+  }, [loadModes]);
 
   const currentQuestion = state.kind === 'question' ? state.questions[state.index] : null;
 
@@ -147,34 +306,49 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
     async (question: DrillQuestion, payload: AttemptInput) => {
       try {
         await saveAttempt(payload);
+        onAttemptConfirmed?.();
         if (!aliveRef.current) return;
 
         setState((current) => {
-          if (current.kind !== 'question' || current.questions[current.index] !== question) return current;
+          if (current.kind !== 'question' || current.questions[current.index] !== question) {
+            return current;
+          }
           const correctCount = current.correctCount + (payload.solved ? 1 : 0);
           if (current.index === current.questions.length - 1) {
-            return { kind: 'summary', correctCount };
+            return { kind: 'summary', mode: current.mode, correctCount };
           }
           return {
             ...current,
             correctCount,
-            submission: { payload, phase: 'confirmed', feedback: payload.solved ? 'Correct.' : `Incorrect. The word is ${question.word}.` },
+            submission: {
+              payload,
+              phase: 'confirmed',
+              feedback: payload.solved ? 'Correct.' : `Incorrect. The word is ${question.word}.`,
+            },
           };
         });
       } catch (error) {
         if (!aliveRef.current) return;
         const deleted = error instanceof ApiError && error.status === 404 && error.code === 'pattern_not_found';
         setState((current) => {
-          if (current.kind !== 'question' || current.questions[current.index] !== question) return current;
-          const previousFeedback = current.submission?.feedback ?? (payload.solved ? 'Correct.' : `Incorrect. The word is ${question.word}.`);
+          if (current.kind !== 'question' || current.questions[current.index] !== question) {
+            return current;
+          }
+          const previousFeedback =
+            current.submission?.feedback ??
+            (payload.solved ? 'Correct.' : `Incorrect. The word is ${question.word}.`);
           return {
             ...current,
-            submission: { payload, phase: deleted ? 'deleted' : 'error', feedback: previousFeedback },
+            submission: {
+              payload,
+              phase: deleted ? 'deleted' : 'error',
+              feedback: previousFeedback,
+            },
           };
         });
       }
     },
-    [],
+    [onAttemptConfirmed],
   );
 
   function submitAnswer(event: React.FormEvent<HTMLFormElement>) {
@@ -187,9 +361,8 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
       return;
     }
 
-    const startedAt = timerRef.current?.question === currentQuestion
-      ? timerRef.current.startedAt
-      : now();
+    const startedAt =
+      timerRef.current?.question === currentQuestion ? timerRef.current.startedAt : now();
     if (!timerRef.current || timerRef.current.question !== currentQuestion) {
       timerRef.current = { question: currentQuestion, startedAt };
     }
@@ -197,11 +370,14 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
     const payload = createAttemptInput(currentQuestion, crypto.randomUUID(), answer, solveTimeMs);
     submissionLockRef.current = { question: currentQuestion, payload };
     setAnswerError(false);
-    setState({ ...state, submission: {
-      payload,
-      phase: 'saving',
-      feedback: payload.solved ? 'Correct.' : `Incorrect. The word is ${currentQuestion.word}.`,
-    } });
+    setState({
+      ...state,
+      submission: {
+        payload,
+        phase: 'saving',
+        feedback: payload.solved ? 'Correct.' : `Incorrect. The word is ${currentQuestion.word}.`,
+      },
+    });
     void sendAttempt(currentQuestion, payload);
   }
 
@@ -220,6 +396,26 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
     setState({ ...state, index: nextIndex, submission: null });
   }
 
+  function practiceAgain() {
+    if (state.kind !== 'summary') return;
+    void prepareDrill(state.mode);
+  }
+
+  function selectMode(mode: PracticeMode) {
+    setSelectedMode(mode);
+    setState((current) =>
+      current.kind === 'start' && current.error !== null
+        ? { ...current, error: null, retryMode: null }
+        : current,
+    );
+  }
+
+  const startPhase = state.kind === 'start' || state.kind === 'preparing';
+  const modeLocked = modeStatus !== 'ready' || state.kind === 'preparing';
+  const preparationError = state.kind === 'start' ? state.error : null;
+  const preparationRetryMode =
+    state.kind === 'start' && state.retryMode !== null ? state.retryMode : selectedMode;
+
   return (
     <section className="space-y-7">
       <div>
@@ -231,7 +427,7 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
         </p>
       </div>
 
-      {(state.kind === 'start' || state.kind === 'preparing') && (
+      {modeStatus === 'error' ? (
         <section
           aria-labelledby="practice-start-heading"
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
@@ -239,39 +435,111 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
           <h2 id="practice-start-heading" className="text-xl font-bold text-slate-950">
             Start a Drill Session
           </h2>
-          <p className="max-w-2xl text-slate-600">
-            Each question shows a Mask or an anagram Drill Prompt. Answer all five to finish the
-            Drill Session.
-          </p>
-
-          {state.kind === 'preparing' && <StatusMessage message="Preparing your drill…" />}
-          {state.kind === 'start' && state.error === 'load' && (
-            <StatusMessage
-              role="alert"
-              message="Could not load the deck."
-              onRetry={() => void prepareDrill()}
-            />
-          )}
-          {state.kind === 'start' && state.error === 'top-up' && (
-            <StatusMessage
-              role="alert"
-              message="Could not add Starter Pack words."
-              onRetry={() => void prepareDrill()}
-            />
-          )}
-          {state.kind === 'start' && state.error === 'not-enough' && (
-            <StatusMessage role="alert" message="Not enough words to start a drill." />
-          )}
-
-          <button
-            type="button"
-            onClick={() => void prepareDrill()}
-            disabled={state.kind === 'preparing'}
-            className={buttonClassName}
-          >
-            Start Practice Drill
-          </button>
+          <StatusMessage
+            role="alert"
+            message="Could not load the due queue."
+            onRetry={() => {
+              setModeStatus('loading');
+              void loadModes();
+            }}
+          />
         </section>
+      ) : (
+        startPhase && (
+          <section
+            aria-labelledby="practice-start-heading"
+            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+          >
+            <h2 id="practice-start-heading" className="text-xl font-bold text-slate-950">
+              Start a Drill Session
+            </h2>
+            <p className="max-w-2xl text-slate-600">
+              Each question shows a Mask or an anagram Drill Prompt. Answer all five to finish the
+              Drill Session.
+            </p>
+
+            {modeStatus === 'loading' ? (
+              <StatusMessage message="Loading due queue…" />
+            ) : (
+              state.kind === 'preparing' && <StatusMessage message="Preparing your drill…" />
+            )}
+            {preparationError === 'due' && (
+              <StatusMessage
+                role="alert"
+                message="Could not load the due queue."
+                onRetry={() => void prepareDrill(preparationRetryMode)}
+              />
+            )}
+            {preparationError === 'load' && (
+              <StatusMessage
+                role="alert"
+                message="Could not load the deck."
+                onRetry={() => void prepareDrill(preparationRetryMode)}
+              />
+            )}
+            {preparationError === 'top-up' && (
+              <StatusMessage
+                role="alert"
+                message="Could not add Starter Pack words."
+                onRetry={() => void prepareDrill(preparationRetryMode)}
+              />
+            )}
+            {preparationError === 'not-enough' && (
+              <StatusMessage role="alert" message="Not enough words to start a drill." />
+            )}
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold text-slate-800">Practice mode</legend>
+              <div className="flex flex-wrap gap-3">
+                <label
+                  className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${
+                    selectedMode === 'due'
+                      ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                      : 'border-slate-300 bg-white text-slate-700'
+                  } ${modeLocked || dueDisabled ? 'cursor-not-allowed opacity-60' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="practice-mode"
+                    value="due"
+                    checked={selectedMode === 'due'}
+                    onChange={() => selectMode('due')}
+                    disabled={modeLocked || dueDisabled}
+                    className="h-4 w-4 accent-indigo-700"
+                  />
+                  Due Queue
+                </label>
+                <label
+                  className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${
+                    selectedMode === 'free'
+                      ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                      : 'border-slate-300 bg-white text-slate-700'
+                  } ${modeLocked ? 'cursor-not-allowed opacity-60' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="practice-mode"
+                    value="free"
+                    checked={selectedMode === 'free'}
+                    onChange={() => selectMode('free')}
+                    disabled={modeLocked}
+                    className="h-4 w-4 accent-indigo-700"
+                  />
+                  Free Practice
+                </label>
+              </div>
+            </fieldset>
+
+            <button
+              type="button"
+              onClick={() => void prepareDrill(selectedMode)}
+              disabled={modeLocked}
+              className={buttonClassName}
+            >
+              Start Practice Drill
+            </button>
+          </section>
+        )
       )}
 
       {state.kind === 'question' && currentQuestion && (
@@ -312,10 +580,10 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
                 Enter an answer.
               </p>
             )}
-            {state.submission && (
-              <StatusMessage message={state.submission.feedback} />
+            {state.submission && <StatusMessage message={state.submission.feedback} />}
+            {state.submission?.phase === 'saving' && (
+              <StatusMessage message="Saving your attempt…" />
             )}
-            {state.submission?.phase === 'saving' && <StatusMessage message="Saving your attempt…" />}
             {state.submission?.phase === 'error' && (
               <StatusMessage
                 role="alert"
@@ -353,7 +621,7 @@ export default function PracticeDrillPage({ rng = Math.random, now = readMonoton
           </h2>
           <StatusMessage message={`You got ${state.correctCount} of 5 correct.`} />
           <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={() => void prepareDrill()} className={buttonClassName}>
+            <button type="button" onClick={practiceAgain} className={buttonClassName}>
               Practice again
             </button>
             <a href="#deck" className={`${secondaryButtonClassName} inline-flex items-center`}>

@@ -10,6 +10,8 @@ export interface WordPattern {
   clueNote: string | null;
   tag: string | null;
   createdAt: string;
+  boxLevel: number;
+  nextReviewAt: string;
 }
 
 export interface SearchQuery {
@@ -38,6 +40,11 @@ export interface SavePatternResponse {
 
 export interface TopUpResponse {
   added: WordPattern[];
+}
+
+export interface DueQueueResponse {
+  patterns: WordPattern[];
+  dueCount: number;
 }
 
 export type DrillMode = 'mask' | 'anagram';
@@ -171,6 +178,10 @@ export function deletePattern(id: number): Promise<void> {
 
 export function topUpDrill(signal?: AbortSignal): Promise<TopUpResponse> {
   return request<TopUpResponse>('/api/drill/top-up', { method: 'POST', signal });
+}
+
+export function fetchDueQueue(signal?: AbortSignal): Promise<DueQueueResponse> {
+  return request<DueQueueResponse>('/api/drill/due', { signal });
 }
 
 export function saveAttempt(input: AttemptInput): Promise<SaveAttemptResponse> {

@@ -8,13 +8,16 @@ function sequentialClock(...times: string[]) {
 }
 
 function pattern(overrides: Partial<WordPattern> = {}): WordPattern {
+  const createdAt = overrides.createdAt ?? '2026-01-01T00:00:00.000Z';
   return {
     id: 1,
     word: 'AT',
     length: 2,
     clueNote: null,
     tag: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
+    createdAt,
+    boxLevel: 1,
+    nextReviewAt: createdAt,
     ...overrides,
   };
 }
@@ -56,6 +59,8 @@ describe('createFakeRepository', () => {
       clueNote: 'Note',
       tag: 'anagram',
       createdAt: '2026-01-02T03:04:05.678Z',
+      boxLevel: 1,
+      nextReviewAt: '2026-01-02T03:04:05.678Z',
     });
   });
 
@@ -158,7 +163,13 @@ describe('createFakeRepository topUpDeck', () => {
       clueNote: 'SLATE note',
       tag: 'starter',
       createdAt: '2026-01-01T00:00:00.000Z',
+      boxLevel: 1,
+      nextReviewAt: '2026-01-01T00:00:00.000Z',
     });
+    for (const saved of added) {
+      expect(saved.boxLevel).toBe(1);
+      expect(saved.nextReviewAt).toBe(saved.createdAt);
+    }
     expect((await repository.listPatterns()).map(({ word }) => word)).toEqual([
       'TALES',
       'STEAL',
@@ -227,8 +238,15 @@ describe('createFakeRepository topUpDeck', () => {
     expect(await repository.listPatterns()).toHaveLength(5);
   });
 
-  it('re-adding a deleted Starter Pack word gives a new id and does not restore attempts', async () => {
-    const repository = createFakeRepository({ starterPack: [packEntry('SLATE')] });
+  it('re-adding a deleted Starter Pack word gives a new id, a fresh box 1 schedule and no attempts', async () => {
+    const repository = createFakeRepository({
+      starterPack: [packEntry('SLATE')],
+      clock: sequentialClock(
+        '2026-01-01T00:00:00.000Z',
+        '2026-01-02T00:00:00.000Z',
+        '2026-01-03T00:00:00.000Z',
+      ),
+    });
     const first = await repository.createPattern({ word: 'SLATE', clueNote: null, tag: null });
     if (!first) throw new Error('Expected the pattern to be created.');
     await repository.createAttempt({
@@ -239,6 +257,7 @@ describe('createFakeRepository topUpDeck', () => {
       mode: 'mask',
       prompt: 'S _ A _ E',
     });
+    expect((await repository.listPatterns())[0]?.boxLevel).toBe(2);
 
     await repository.deletePattern(String(first.id));
     const added = await repository.topUpDeck();
@@ -246,6 +265,9 @@ describe('createFakeRepository topUpDeck', () => {
     expect(added).toHaveLength(1);
     expect(added[0]?.word).toBe('SLATE');
     expect(added[0]?.id).toBeGreaterThan(first.id);
+    expect(added[0]?.boxLevel).toBe(1);
+    expect(added[0]?.nextReviewAt).toBe('2026-01-03T00:00:00.000Z');
+    expect(added[0]?.nextReviewAt).toBe(added[0]?.createdAt);
     expect(await repository.listAttempts()).toEqual([]);
   });
 });
@@ -404,6 +426,329 @@ describe('createFakeRepository createAttempt', () => {
     expect(results.filter((result) => result && !result.created)).toHaveLength(1);
     expect(results[0]?.attempt.id).toBe(results[1]?.attempt.id);
     expect(await repository.listAttempts()).toHaveLength(1);
+  });
+});
+
+describe('createFakeRepository review schedule', () => {
+  const delayHours = [24, 72, 168, 336, 720];
+
+  it('schedules a solved attempt with exact 24-hour increments by previous box level', async () => {
+    for (let previousBox = 1; previousBox <= 5; previousBox += 1) {
+      const repository = createFakeRepository({
+        initialPatterns: [
+          pattern({
+            id: 1,
+            word: 'SLATE',
+            length: 5,
+            boxLevel: previousBox,
+            nextReviewAt: '2026-03-01T00:00:00.000Z',
+          }),
+        ],
+        clock: () => new Date('2026-03-01T12:00:00.500Z'),
+      });
+
+      const result = await repository.createAttempt({
+        attemptId: `attempt-box-${previousBox}`,
+        patternId: 1,
+        solved: true,
+        solveTimeMs: 123,
+        mode: 'mask',
+        prompt: 'S _ A _ E',
+      });
+
+      expect(result?.created).toBe(true);
+      const saved = (await repository.listPatterns())[0];
+      expect(saved?.boxLevel).toBe(Math.min(5, previousBox + 1));
+      expect(saved?.nextReviewAt).toBe(
+        new Date(
+          Date.parse('2026-03-01T12:00:00.500Z') +
+            delayHours[previousBox - 1] * 60 * 60 * 1000,
+        ).toISOString(),
+      );
+    }
+  });
+
+  it('resets any box level to box 1 due immediately on an unsolved attempt', async () => {
+    for (let previousBox = 1; previousBox <= 5; previousBox += 1) {
+      const repository = createFakeRepository({
+        initialPatterns: [
+          pattern({
+            id: 1,
+            word: 'SLATE',
+            length: 5,
+            boxLevel: previousBox,
+            nextReviewAt: '2026-04-30T00:00:00.000Z',
+          }),
+        ],
+        clock: () => new Date('2026-03-01T12:00:00.500Z'),
+      });
+
+      const result = await repository.createAttempt({
+        attemptId: `attempt-unsolved-${previousBox}`,
+        patternId: 1,
+        solved: false,
+        solveTimeMs: 42,
+        mode: 'anagram',
+        prompt: 'E T A L S',
+      });
+
+      expect(result?.created).toBe(true);
+      expect((await repository.listPatterns())[0]).toMatchObject({
+        boxLevel: 1,
+        nextReviewAt: '2026-03-01T12:00:00.500Z',
+      });
+    }
+  });
+
+  it('ignores solveTimeMs when scheduling', async () => {
+    const schedules: WordPattern[] = [];
+    for (const [index, solveTimeMs] of [0, 600000].entries()) {
+      const repository = createFakeRepository({
+        initialPatterns: [pattern({ boxLevel: 3 })],
+        clock: () => new Date('2026-03-01T12:00:00.000Z'),
+      });
+      await repository.createAttempt({
+        attemptId: `attempt-${index}`,
+        patternId: 1,
+        solved: true,
+        solveTimeMs,
+        mode: 'mask',
+        prompt: 'A _',
+      });
+      const saved = (await repository.listPatterns())[0];
+      if (!saved) throw new Error('Expected the pattern to exist.');
+      schedules.push(saved);
+    }
+
+    expect(schedules[0]?.boxLevel).toBe(4);
+    expect(schedules[0]?.nextReviewAt).toBe(schedules[1]?.nextReviewAt);
+  });
+
+  it('leaves the schedule unchanged for a repeated attemptId', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [pattern({ id: 1, word: 'SLATE', length: 5 })],
+      clock: sequentialClock('2026-03-01T12:00:00.000Z', '2026-03-02T12:00:00.000Z'),
+    });
+    const first = await repository.createAttempt({
+      attemptId: 'attempt-1',
+      patternId: 1,
+      solved: true,
+      solveTimeMs: 100,
+      mode: 'mask',
+      prompt: 'S _ A _ E',
+    });
+    expect(first?.created).toBe(true);
+    expect((await repository.listPatterns())[0]).toMatchObject({
+      boxLevel: 2,
+      nextReviewAt: '2026-03-02T12:00:00.000Z',
+    });
+
+    const repeat = await repository.createAttempt({
+      attemptId: 'attempt-1',
+      patternId: 999,
+      solved: false,
+      solveTimeMs: 50,
+      mode: 'anagram',
+      prompt: 'E T A L S',
+    });
+
+    expect(repeat).toEqual({ attempt: first?.attempt, created: false });
+    expect((await repository.listPatterns())[0]).toMatchObject({
+      boxLevel: 2,
+      nextReviewAt: '2026-03-02T12:00:00.000Z',
+    });
+    expect(await repository.listAttempts()).toHaveLength(1);
+  });
+
+  it('leaves the schedule unchanged when the attempt pattern is unknown', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [
+        pattern({ id: 1, boxLevel: 2, nextReviewAt: '2026-03-05T00:00:00.000Z' }),
+      ],
+    });
+    const before = await repository.listPatterns();
+
+    await expect(
+      repository.createAttempt({
+        attemptId: 'attempt-missing',
+        patternId: 999,
+        solved: true,
+        solveTimeMs: 100,
+        mode: 'mask',
+        prompt: 'A _',
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      repository.createAttempt({
+        attemptId: 'attempt-huge',
+        patternId: 2147483648,
+        solved: true,
+        solveTimeMs: 100,
+        mode: 'mask',
+        prompt: 'A _',
+      }),
+    ).resolves.toBeNull();
+
+    expect(await repository.listPatterns()).toEqual(before);
+    expect(await repository.listAttempts()).toEqual([]);
+  });
+
+  it('applies multiple new attempts for one pattern in sequence', async () => {
+    const repository = createFakeRepository({
+      initialPatterns: [pattern({ id: 1, word: 'SLATE', length: 5 })],
+      clock: sequentialClock(
+        '2026-03-01T00:00:00.000Z',
+        '2026-03-02T00:00:00.000Z',
+        '2026-03-03T00:00:00.000Z',
+      ),
+    });
+    for (const attemptId of ['attempt-1', 'attempt-2', 'attempt-3']) {
+      await repository.createAttempt({
+        attemptId,
+        patternId: 1,
+        solved: true,
+        solveTimeMs: 100,
+        mode: 'mask',
+        prompt: 'S _ A _ E',
+      });
+    }
+
+    // Box 1 -> 2 (+24h from attempt 1), 2 -> 3 (+72h from attempt 2), 3 -> 4 (+168h from attempt 3).
+    expect((await repository.listPatterns())[0]).toMatchObject({
+      boxLevel: 4,
+      nextReviewAt: new Date(
+        Date.parse('2026-03-03T00:00:00.000Z') + 168 * 60 * 60 * 1000,
+      ).toISOString(),
+    });
+  });
+});
+
+describe('createFakeRepository getDueQueue', () => {
+  const now = new Date('2026-06-01T12:00:00.000Z');
+  const clock = () => new Date(now);
+
+  it('returns an empty queue when nothing is saved', async () => {
+    const repository = createFakeRepository({ clock });
+
+    await expect(repository.getDueQueue()).resolves.toEqual({ patterns: [], dueCount: 0 });
+  });
+
+  it('treats a word whose nextReviewAt equals the clock as due and excludes later words', async () => {
+    const repository = createFakeRepository({
+      clock,
+      initialPatterns: [
+        pattern({ id: 1, nextReviewAt: '2026-06-01T11:59:59.999Z' }),
+        pattern({ id: 2, nextReviewAt: '2026-06-01T12:00:00.000Z' }),
+        pattern({ id: 3, nextReviewAt: '2026-06-01T12:00:00.001Z' }),
+      ],
+    });
+
+    const due = await repository.getDueQueue();
+
+    expect(due.dueCount).toBe(2);
+    expect(due.patterns.map(({ id }) => id)).toEqual([1, 2]);
+  });
+
+  it('orders due words by boxLevel, then nextReviewAt instant, then id ascending', async () => {
+    const repository = createFakeRepository({
+      clock,
+      initialPatterns: [
+        pattern({ id: 1, boxLevel: 2, nextReviewAt: '2026-06-01T10:00:00.000Z' }),
+        pattern({ id: 2, boxLevel: 1, nextReviewAt: '2026-06-01T11:00:00.000Z' }),
+        pattern({ id: 3, boxLevel: 1, nextReviewAt: '2026-06-01T10:00:00.000Z' }),
+        pattern({ id: 4, boxLevel: 1, nextReviewAt: '2026-06-01T10:00:00.000Z' }),
+        pattern({ id: 5, boxLevel: 3, nextReviewAt: '2026-06-01T09:00:00.000Z' }),
+        pattern({ id: 6, boxLevel: 1, nextReviewAt: '2026-06-01T10:00:00.000+00:00' }),
+      ],
+    });
+
+    const due = await repository.getDueQueue();
+
+    expect(due.dueCount).toBe(6);
+    expect(due.patterns.map(({ id }) => id)).toEqual([3, 4, 6, 2, 1, 5]);
+  });
+
+  it('returns at most 10 patterns and counts every due word beyond the limit', async () => {
+    const words = [
+      'AT',
+      'EAT',
+      'TEA',
+      'ABLE',
+      'LATE',
+      'TALE',
+      'SLATE',
+      'STALE',
+      'LEAST',
+      'STEAL',
+      'TALES',
+      'LATER',
+    ];
+    const repository = createFakeRepository({
+      clock,
+      initialPatterns: words.map((word, index) =>
+        pattern({
+          id: index + 1,
+          word,
+          length: word.length,
+          boxLevel: 1,
+          nextReviewAt: new Date(
+            now.getTime() - (words.length - index) * 60_000,
+          ).toISOString(),
+        }),
+      ),
+    });
+
+    const due = await repository.getDueQueue();
+
+    expect(due.dueCount).toBe(12);
+    expect(due.patterns).toHaveLength(10);
+    expect(due.patterns.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it('includes new words as due immediately and updates the queue after attempts and deletes', async () => {
+    const repository = createFakeRepository({
+      clock,
+      initialPatterns: [pattern({ id: 1, word: 'SLATE', length: 5 })],
+    });
+
+    const added = await repository.createPattern({ word: 'EAT', clueNote: null, tag: null });
+    if (!added) throw new Error('Expected the pattern to be created.');
+    expect(added).toMatchObject({
+      boxLevel: 1,
+      nextReviewAt: '2026-06-01T12:00:00.000Z',
+    });
+    expect((await repository.getDueQueue()).dueCount).toBe(2);
+
+    await repository.createAttempt({
+      attemptId: 'solved-slate',
+      patternId: 1,
+      solved: true,
+      solveTimeMs: 100,
+      mode: 'mask',
+      prompt: 'S _ A _ E',
+    });
+    const afterSolved = await repository.getDueQueue();
+    expect(afterSolved.dueCount).toBe(1);
+    expect(afterSolved.patterns.map(({ word }) => word)).toEqual(['EAT']);
+
+    await repository.createAttempt({
+      attemptId: 'unsolved-eat',
+      patternId: added.id,
+      solved: false,
+      solveTimeMs: 100,
+      mode: 'anagram',
+      prompt: 'E A T',
+    });
+    const afterUnsolved = await repository.getDueQueue();
+    expect(afterUnsolved.dueCount).toBe(1);
+    expect(afterUnsolved.patterns[0]).toMatchObject({
+      id: added.id,
+      boxLevel: 1,
+      nextReviewAt: '2026-06-01T12:00:00.000Z',
+    });
+
+    await repository.deletePattern(String(added.id));
+    await expect(repository.getDueQueue()).resolves.toEqual({ patterns: [], dueCount: 0 });
   });
 });
 

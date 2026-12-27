@@ -32,9 +32,14 @@ export async function seedStarterPack(
 
     let inserted = 0;
     for (const entry of entries) {
+      // created_at and next_review_at share one database timestamp: new words start at
+      // Box 1 and are due immediately.
       const result = await client.query<{ id: number }>(
-        `INSERT INTO word_patterns (word, clue_note, tag)
-         VALUES ($1, $2, $3)
+        `WITH scheduled AS (SELECT now() AS at)
+         INSERT INTO word_patterns (word, clue_note, tag, created_at, box_level, next_review_at)
+         SELECT $1::text, $2::text, $3::text, scheduled.at, 1, scheduled.at
+         FROM scheduled
+         WHERE true
          ON CONFLICT (word) DO NOTHING
          RETURNING id`,
         [entry.word, entry.clueNote, entry.tag],

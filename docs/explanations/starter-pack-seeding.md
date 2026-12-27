@@ -78,6 +78,7 @@ export async function initializeDatabase(
 
 Функція `applyMigrations(pool)`:
 
+0. Бере session advisory lock `pg_advisory_lock(hashtextextended('schema-migrations', 0))` на одному клієнті, щоб одночасні запуски міграцій чекали один одного, і відпускає його в `finally`.
 1. Створює службову таблицю, якщо її немає:
 
    ```sql
@@ -132,7 +133,7 @@ export async function initializeDatabase(
 Функції:
 
 - `readStarterPack()` — читає файл і передає його в `parseStarterPack()`;
-- `parseStarterPack(contents)` — перевіряє форму JSON і перетворює записи.
+- `parseStarterPack(contents)` — перевіряє форму JSON, валідує кожен запис правилами `WordPattern` (слово, `clueNote`, `tag`) і повертає нормалізовані записи.
 
 Шлях до файлу:
 
@@ -303,8 +304,8 @@ npm run db:reset
 | --- | --- |
 | `data/seed.json` | Джерело Starter Pack: 15 слів, необов'язкові `clueNote`/`tag`, зразкові `attempts` ігноруються. |
 | `apps/api/migrations/001_initial_schema.sql` | Створює `word_patterns`, `solve_attempts`, `app_meta` та індекс. |
-| `apps/api/src/db/migrate.ts` | `applyMigrations()` — запускає SQL-міграції та веде `schema_migrations`. |
-| `apps/api/src/db/starterPack.ts` | `readStarterPack()`, `parseStarterPack()`, `optionalText()` — читають і нормалізують `data/seed.json`. |
+| `apps/api/src/db/migrate.ts` | `applyMigrations()` — під advisory lock запускає SQL-міграції та веде `schema_migrations`. |
+| `apps/api/src/db/starterPack.ts` | `readStarterPack()`, `parseStarterPack()` — читають, валідують і нормалізують `data/seed.json`. |
 | `apps/api/src/db/seed.ts` | `STARTER_PACK_MARKER`, `seedStarterPack()`, `initializeDatabase()`, `formatSeedResult()`. |
 | `apps/api/src/db/pool.ts` | `createPool()`, `getPool()`, `closePool()`, `safeErrorMessage()`. |
 | `apps/api/src/server.ts` | `startServer()`, `app`, `serveFrontend()`. |
@@ -344,7 +345,5 @@ npm run db:reset
 
 ## Поточні обмеження
 
-- У браузері ще немає Deck View, тому засіяні слова не відображаються; `/api/patterns` ще не реалізований.
-- `parseStarterPack()` нормалізує значення, але не перевіряє повний формат `word`, `clueNote`, `tag` і унікальність слів у файлі. Це варто додати, щоб майбутні зміни `data/seed.json` не створювали невалідні рядки.
-- `applyMigrations()` не серіалізує одночасний запуск двох процесів на свіжій базі; при одночасному старті можливий конфлікт застосування міграції.
 - `db:reset` і Playwright покладаються на те, що `TEST_DATABASE_URL` дійсно вказує на окрему тестову базу; перевірки на рівність `TEST_DATABASE_URL` і `DATABASE_URL` немає.
+- `parseStarterPack()` перевіряє формат кожного запису, але не унікальність слів у файлі; дублікати в `data/seed.json` відсікає `ON CONFLICT (word) DO NOTHING`.

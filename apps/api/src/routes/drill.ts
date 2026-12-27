@@ -26,5 +26,10 @@ export function createDrillRouter(repository: Repository): Router {
     response.status(201).json({ added });
   });
 
+  router.get('/drill/due', async (_request, response) => {
+    const { patterns, dueCount } = await repository.getDueQueue();
+    response.json({ patterns, dueCount });
+  });
+
   return router;
 }

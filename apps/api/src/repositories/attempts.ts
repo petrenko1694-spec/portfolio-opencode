@@ -108,6 +108,32 @@ export function createPostgresAttemptsRepository(getPool: () => Pool): AttemptsR
         }
 
         if (inserted) {
+          // Update the pattern's schedule in the same transaction as the new attempt. The
+          // single UPDATE derives the new values from the row's current box_level, so
+          // concurrent distinct attempts serialize on the row lock without lost updates.
+          const updated = await client.query<{ id: number }>(
+            `UPDATE word_patterns
+             SET box_level = CASE
+                   WHEN $1::boolean THEN LEAST(box_level + 1, 5)
+                   ELSE 1
+                 END,
+                 next_review_at = CASE
+                   WHEN NOT $1::boolean THEN $2::timestamptz
+                   ELSE $2::timestamptz + CASE box_level
+                     WHEN 1 THEN interval '24 hours'
+                     WHEN 2 THEN interval '72 hours'
+                     WHEN 3 THEN interval '168 hours'
+                     WHEN 4 THEN interval '336 hours'
+                     ELSE interval '720 hours'
+                   END
+                 END
+             WHERE id = $3
+             RETURNING id`,
+            [inserted.solved, inserted.created_at.toISOString(), inserted.pattern_id],
+          );
+          if (updated.rowCount !== 1) {
+            throw new Error('Attempt schedule update did not match its pattern.');
+          }
           await client.query('COMMIT');
           inTransaction = false;
           return { attempt: toSolveAttempt(inserted), created: true };

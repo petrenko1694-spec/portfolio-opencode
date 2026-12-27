@@ -7,6 +7,8 @@ interface SavedPattern {
   clueNote: string | null;
   tag: string | null;
   createdAt: string;
+  boxLevel: number;
+  nextReviewAt: string;
 }
 
 interface SavedAttempt {
@@ -29,6 +31,27 @@ async function getDeck(page: Page): Promise<SavedPattern[]> {
   expect(response.status()).toBe(200);
   const body = (await response.json()) as { patterns: SavedPattern[] };
   return body.patterns;
+}
+
+// Restoring a snapshot recreates words, which drops ids, attempts and schedules. The suite runs
+// after `npm run test:e2e` resets the test branch; refuse to replace a deck that already has
+// attempt history or progressed Box Levels so a direct `playwright test` run cannot destroy it.
+async function assertDeckHasNoHistory(page: Page) {
+  const statsResponse = await page.request.get(apiUrl(page, '/api/stats'));
+  expect(statsResponse.status()).toBe(200);
+  const stats = (await statsResponse.json()) as { byLength: unknown[] };
+  if (stats.byLength.length > 0) {
+    throw new Error(
+      'Deck has attempt history. Run `npm run test:e2e` so TEST_DATABASE_URL is reset first.',
+    );
+  }
+  for (const pattern of await getDeck(page)) {
+    if (pattern.boxLevel !== 1 || pattern.nextReviewAt !== pattern.createdAt) {
+      throw new Error(
+        'Deck has a progressed review schedule. Run `npm run test:e2e` so TEST_DATABASE_URL is reset first.',
+      );
+    }
+  }
 }
 
 async function clearDeck(page: Page) {
@@ -78,6 +101,7 @@ async function createAttempt(
 test('Stats shows charts, untagged note, Most-Missed and refetches on revisit', async ({ page }) => {
   await page.goto('/#stats');
   const snapshot = await getDeck(page);
+  await assertDeckHasNoHistory(page);
   const suffix = Date.now().toString(36);
 
   try {
@@ -176,6 +200,7 @@ test('Stats shows charts, untagged note, Most-Missed and refetches on revisit', 
 test('Stats shows only the no-attempts empty state', async ({ page }) => {
   await page.goto('/#stats');
   const snapshot = await getDeck(page);
+  await assertDeckHasNoHistory(page);
 
   try {
     await clearDeck(page);

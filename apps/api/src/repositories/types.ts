@@ -6,6 +6,14 @@ export interface WordPattern {
   clueNote: string | null;
   tag: string | null;
   createdAt: string;
+  boxLevel: number;
+  nextReviewAt: string;
+}
+
+// Up to 10 due WordPatterns plus the total number of saved due words.
+export interface DueQueue {
+  patterns: WordPattern[];
+  dueCount: number;
 }
 
 // A validated WordPattern ready to be saved; the server generates `id` and `createdAt`.
@@ -84,6 +92,7 @@ export interface PatternsRepository {
   createPattern(input: NewWordPattern): Promise<WordPattern | null>;
   deletePattern(id: string): Promise<boolean>;
   topUpDeck(): Promise<WordPattern[]>;
+  getDueQueue(): Promise<DueQueue>;
 }
 
 export interface AttemptsRepository {
