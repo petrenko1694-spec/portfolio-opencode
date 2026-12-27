@@ -30,6 +30,12 @@ interface WordPatternRow {
   clue_note: string | null;
   tag: string | null;
   created_at: Date;
+  box_level: number;
+  next_review_at: Date;
+}
+
+interface DueQueueRow extends WordPatternRow {
+  due_count: number;
 }
 
 function toWordPattern(row: WordPatternRow): WordPattern {
@@ -40,6 +46,8 @@ function toWordPattern(row: WordPatternRow): WordPattern {
     clueNote: row.clue_note,
     tag: row.tag,
     createdAt: row.created_at.toISOString(),
+    boxLevel: row.box_level,
+    nextReviewAt: row.next_review_at.toISOString(),
   };
 }
 
@@ -52,7 +60,7 @@ export function createPostgresPatternsRepository(
   return {
     async listPatterns() {
       const result = await getPool().query<WordPatternRow>(
-        `SELECT id, word, clue_note, tag, created_at
+        `SELECT id, word, clue_note, tag, created_at, box_level, next_review_at
          FROM word_patterns
          ORDER BY created_at DESC, id DESC`,
       );
@@ -60,11 +68,17 @@ export function createPostgresPatternsRepository(
     },
 
     async createPattern(input: NewWordPattern) {
+      // A single database timestamp sets both created_at and next_review_at so a new word
+      // starts at Box 1 and is due immediately. The CTE uses WHERE true so ON CONFLICT
+      // is not parsed as a join condition.
       const result = await getPool().query<WordPatternRow>(
-        `INSERT INTO word_patterns (word, clue_note, tag)
-         VALUES ($1, $2, $3)
+        `WITH scheduled AS (SELECT now() AS at)
+         INSERT INTO word_patterns (word, clue_note, tag, created_at, box_level, next_review_at)
+         SELECT $1::text, $2::text, $3::text, scheduled.at, 1, scheduled.at
+         FROM scheduled
+         WHERE true
          ON CONFLICT (word) DO NOTHING
-         RETURNING id, word, clue_note, tag, created_at`,
+         RETURNING id, word, clue_note, tag, created_at, box_level, next_review_at`,
         [input.word, input.clueNote, input.tag],
       );
       const row = result.rows[0];
@@ -101,10 +115,13 @@ export function createPostgresPatternsRepository(
         const added: WordPattern[] = [];
         for (const entry of candidates) {
           const result = await client.query<WordPatternRow>(
-            `INSERT INTO word_patterns (word, clue_note, tag)
-             VALUES ($1, $2, $3)
+            `WITH scheduled AS (SELECT now() AS at)
+             INSERT INTO word_patterns (word, clue_note, tag, created_at, box_level, next_review_at)
+             SELECT $1::text, $2::text, $3::text, scheduled.at, 1, scheduled.at
+             FROM scheduled
+             WHERE true
              ON CONFLICT (word) DO NOTHING
-             RETURNING id, word, clue_note, tag, created_at`,
+             RETURNING id, word, clue_note, tag, created_at, box_level, next_review_at`,
             [entry.word, entry.clueNote, entry.tag],
           );
           const row = result.rows[0];
@@ -123,6 +140,22 @@ export function createPostgresPatternsRepository(
       } finally {
         client.release();
       }
+    },
+
+    async getDueQueue() {
+      // Window count runs before LIMIT, so dueCount counts every saved due word.
+      const result = await getPool().query<DueQueueRow>(
+        `SELECT id, word, clue_note, tag, created_at, box_level, next_review_at,
+                (COUNT(*) OVER ())::int AS due_count
+         FROM word_patterns
+         WHERE next_review_at <= now()
+         ORDER BY box_level ASC, next_review_at ASC, id ASC
+         LIMIT 10`,
+      );
+      return {
+        patterns: result.rows.map(toWordPattern),
+        dueCount: result.rows[0]?.due_count ?? 0,
+      };
     },
   };
 }

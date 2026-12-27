@@ -68,6 +68,10 @@ function createQuestion(pattern: WordPattern, rng: () => number): DrillQuestion 
   return { patternId: pattern.id, word, mode: 'mask', prompt: createMaskPrompt(word, rng) };
 }
 
+function buildQuestions(patterns: readonly WordPattern[], rng: () => number): DrillQuestion[] {
+  return patterns.map((pattern) => createQuestion(pattern, rng));
+}
+
 // Chooses five distinct patterns without replacement and builds one question for each.
 // A short deck returns no session; the view decides that a drill cannot start.
 export function buildDrillSession(
@@ -82,7 +86,42 @@ export function buildDrillSession(
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
 
-  return pool.slice(0, SESSION_SIZE).map((pattern) => createQuestion(pattern, rng));
+  return buildQuestions(pool.slice(0, SESSION_SIZE), rng);
+}
+
+// Due words come first in the API's due order. Remaining slots are filled with
+// randomly shuffled, distinct saved words that are not already due.
+export function buildDueQueueSession(
+  duePatterns: readonly WordPattern[],
+  savedPatterns: readonly WordPattern[],
+  rng: () => number,
+): DrillQuestion[] {
+  const chosenIds = new Set<number>();
+  const chosenWords = new Set<string>();
+  const due: WordPattern[] = [];
+
+  for (const pattern of duePatterns) {
+    const normalizedWord = pattern.word.toUpperCase();
+    if (chosenIds.has(pattern.id) || chosenWords.has(normalizedWord)) continue;
+    chosenIds.add(pattern.id);
+    chosenWords.add(normalizedWord);
+    due.push(pattern);
+    if (due.length === SESSION_SIZE) break;
+  }
+
+  const needed = SESSION_SIZE - due.length;
+  const fillerPool = savedPatterns.filter(
+    (pattern) =>
+      !chosenIds.has(pattern.id) && !chosenWords.has(pattern.word.toUpperCase()),
+  );
+  if (fillerPool.length < needed) return [];
+
+  for (let i = 0; i < needed; i += 1) {
+    const j = i + randomIndex(rng, fillerPool.length - i);
+    [fillerPool[i], fillerPool[j]] = [fillerPool[j], fillerPool[i]];
+  }
+
+  return buildQuestions([...due, ...fillerPool.slice(0, needed)], rng);
 }
 
 export function normalizeAnswer(value: string): string {

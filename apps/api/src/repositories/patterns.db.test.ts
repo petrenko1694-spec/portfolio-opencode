@@ -21,9 +21,44 @@ describe('createPostgresPatternsRepository', () => {
       length: 5,
       clueNote: 'An anagram hub',
       tag: 'anagram-family',
+      boxLevel: 1,
     });
     expect(created.id).toBeGreaterThan(0);
     expect(created.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(created.nextReviewAt).toBe(created.createdAt);
+  });
+
+  it('lists the Box Level and next review time of every saved pattern', async () => {
+    await pool.query(
+      `INSERT INTO word_patterns (word, created_at, box_level, next_review_at) VALUES
+         ('AT', '2026-01-01T00:00:00.000Z', 1, '2026-01-01T00:00:00.000Z'),
+         ('SLATE', '2026-01-02T00:00:00.000Z', 3, '2026-02-01T12:30:00.500Z')`,
+    );
+
+    const patterns = await repository.listPatterns();
+
+    expect(patterns).toEqual([
+      {
+        id: expect.any(Number),
+        word: 'SLATE',
+        length: 5,
+        clueNote: null,
+        tag: null,
+        createdAt: '2026-01-02T00:00:00.000Z',
+        boxLevel: 3,
+        nextReviewAt: '2026-02-01T12:30:00.500Z',
+      },
+      {
+        id: expect.any(Number),
+        word: 'AT',
+        length: 2,
+        clueNote: null,
+        tag: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        boxLevel: 1,
+        nextReviewAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
   });
 
   it('returns null for a duplicate word and keeps exactly one row', async () => {
@@ -54,11 +89,11 @@ describe('createPostgresPatternsRepository', () => {
 
   it('lists patterns newest first, then by id descending', async () => {
     await pool.query(
-      `INSERT INTO word_patterns (word, created_at) VALUES
-         ('AT', '2026-01-01T00:00:00.000Z'),
-         ('ABLE', '2026-01-03T00:00:00.000Z'),
-         ('EAT', '2026-01-03T00:00:00.000Z'),
-         ('TEA', '2026-01-02T00:00:00.000Z')`,
+      `INSERT INTO word_patterns (word, created_at, box_level, next_review_at) VALUES
+         ('AT', '2026-01-01T00:00:00.000Z', 1, '2026-01-01T00:00:00.000Z'),
+         ('ABLE', '2026-01-03T00:00:00.000Z', 1, '2026-01-03T00:00:00.000Z'),
+         ('EAT', '2026-01-03T00:00:00.000Z', 1, '2026-01-03T00:00:00.000Z'),
+         ('TEA', '2026-01-02T00:00:00.000Z', 1, '2026-01-02T00:00:00.000Z')`,
     );
 
     const patterns = await repository.listPatterns();

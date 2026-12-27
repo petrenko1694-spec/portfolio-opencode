@@ -22,9 +22,34 @@ export interface FakeRepositoryOptions {
 }
 
 const MAX_INT4 = 2147483647;
+const HOUR_MS = 60 * 60 * 1000;
+
+// Exact wait before a word is due again after a solved attempt, by previous Box Level.
+const SOLVED_REVIEW_DELAY_HOURS: Record<number, number> = {
+  1: 24,
+  2: 72,
+  3: 168,
+  4: 336,
+  5: 720,
+};
 
 function copyPattern(pattern: WordPattern): WordPattern {
   return { ...pattern };
+}
+
+function applyAttemptSchedule(pattern: WordPattern, attempt: SolveAttempt): void {
+  if (!attempt.solved) {
+    pattern.boxLevel = 1;
+    pattern.nextReviewAt = attempt.createdAt;
+    return;
+  }
+
+  const previousBox = pattern.boxLevel;
+  const delayHours = SOLVED_REVIEW_DELAY_HOURS[previousBox] ?? SOLVED_REVIEW_DELAY_HOURS[5];
+  pattern.boxLevel = Math.min(5, previousBox + 1);
+  pattern.nextReviewAt = new Date(
+    Date.parse(attempt.createdAt) + delayHours * HOUR_MS,
+  ).toISOString();
 }
 
 function copyAttempt(attempt: SolveAttempt): SolveAttempt {
@@ -66,13 +91,16 @@ export function createFakeRepository(
   let nextAttemptId = attempts.reduce((max, attempt) => Math.max(max, attempt.id), 0) + 1;
 
   function insertPattern(input: NewWordPattern): WordPattern {
+    const timestamp = clock().toISOString();
     const pattern: WordPattern = {
       id: nextPatternId,
       word: input.word,
       length: input.word.length,
       clueNote: input.clueNote,
       tag: input.tag,
-      createdAt: clock().toISOString(),
+      createdAt: timestamp,
+      boxLevel: 1,
+      nextReviewAt: timestamp,
     };
     nextPatternId += 1;
     patterns.push(pattern);
@@ -110,6 +138,22 @@ export function createFakeRepository(
       return candidates.map((entry) => copyPattern(insertPattern(entry)));
     },
 
+    async getDueQueue() {
+      const nowMs = clock().getTime();
+      const due = patterns
+        .filter((pattern) => Date.parse(pattern.nextReviewAt) <= nowMs)
+        .sort((a, b) => {
+          if (a.boxLevel !== b.boxLevel) return a.boxLevel - b.boxLevel;
+          const reviewDiff = Date.parse(a.nextReviewAt) - Date.parse(b.nextReviewAt);
+          if (reviewDiff !== 0) return reviewDiff;
+          return a.id - b.id;
+        });
+      return {
+        patterns: due.slice(0, 10).map(copyPattern),
+        dueCount: due.length,
+      };
+    },
+
     async createAttempt(input: NewSolveAttempt) {
       const existing = attempts.find((attempt) => attempt.attemptId === input.attemptId);
       if (existing) {
@@ -120,7 +164,8 @@ export function createFakeRepository(
         return null;
       }
 
-      if (!patterns.some((pattern) => pattern.id === input.patternId)) {
+      const pattern = patterns.find((entry) => entry.id === input.patternId);
+      if (!pattern) {
         return null;
       }
 
@@ -136,6 +181,7 @@ export function createFakeRepository(
       };
       nextAttemptId += 1;
       attempts.push(attempt);
+      applyAttemptSchedule(pattern, attempt);
       return { attempt: copyAttempt(attempt), created: true };
     },
 

@@ -15,13 +15,16 @@ const validBody = {
 };
 
 function pattern(overrides: Partial<WordPattern>): WordPattern {
+  const createdAt = overrides.createdAt ?? '2026-01-01T00:00:00.000Z';
   return {
     id: 1,
     word: 'SLATE',
     length: 5,
     clueNote: null,
     tag: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
+    createdAt,
+    boxLevel: 1,
+    nextReviewAt: createdAt,
     ...overrides,
   };
 }
@@ -96,6 +99,65 @@ describe('POST /api/attempts', () => {
       },
     });
     expect(await repository.listAttempts()).toEqual([response.body.attempt]);
+  });
+
+  it('updates the pattern schedule on a new attempt and leaves it unchanged on a repeated attemptId', async () => {
+    const attemptTime = '2026-02-03T04:05:06.789Z';
+    const { api, repository } = createTestApi({
+      clock: () => new Date(attemptTime),
+    });
+
+    const first = await request(api).post('/api/attempts').send(validBody);
+    expect(first.status).toBe(201);
+    const afterSolved = (await repository.listPatterns())[0];
+    expect(afterSolved).toMatchObject({
+      boxLevel: 2,
+      nextReviewAt: '2026-02-04T04:05:06.789Z',
+    });
+
+    const repeated = await request(api).post('/api/attempts').send({
+      ...validBody,
+      patternId: 999,
+      solved: false,
+      prompt: 'E T A L S',
+    });
+    expect(repeated.status).toBe(200);
+    const afterRepeat = (await repository.listPatterns())[0];
+    expect(afterRepeat).toMatchObject({
+      boxLevel: afterSolved?.boxLevel,
+      nextReviewAt: afterSolved?.nextReviewAt,
+    });
+
+    const unsolved = await request(api).post('/api/attempts').send({
+      ...validBody,
+      attemptId: 'attempt-2',
+      solved: false,
+    });
+    expect(unsolved.status).toBe(201);
+    const afterUnsolved = (await repository.listPatterns())[0];
+    expect(afterUnsolved).toMatchObject({
+      boxLevel: 1,
+      nextReviewAt: unsolved.body.attempt.createdAt,
+    });
+  });
+
+  it('leaves the schedule unchanged when an attempt is invalid or its pattern is missing', async () => {
+    const { api, repository } = createTestApi();
+    const before = await repository.listPatterns();
+
+    expectError(
+      await request(api).post('/api/attempts').send({ ...validBody, solved: 'yes' }),
+      400,
+      'invalid_attempt',
+    );
+    expectError(
+      await request(api).post('/api/attempts').send({ ...validBody, patternId: 999 }),
+      404,
+      'pattern_not_found',
+    );
+
+    expect(await repository.listPatterns()).toEqual(before);
+    expect(await repository.listAttempts()).toEqual([]);
   });
 
   it('returns 200 with the existing attempt for a valid repeated attemptId, even with different fields', async () => {

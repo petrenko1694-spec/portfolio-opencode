@@ -21,7 +21,13 @@ describe('seedStarterPack', () => {
       clue_note: string | null;
       tag: string | null;
       created_at: Date;
-    }>('SELECT id, word, clue_note, tag, created_at FROM word_patterns ORDER BY id');
+      box_level: number;
+      next_review_at: Date;
+    }>(
+      `SELECT id, word, clue_note, tag, created_at, box_level, next_review_at
+       FROM word_patterns
+       ORDER BY id`,
+    );
 
     expect(rows.rows).toHaveLength(entries.length);
     expect(rows.rows.map(({ word, clue_note, tag }) => ({ word, clueNote: clue_note, tag }))).toEqual(
@@ -33,6 +39,8 @@ describe('seedStarterPack', () => {
       expect(row.created_at).toBeInstanceOf(Date);
       expect(row.created_at.getTime()).toBeGreaterThanOrEqual(before - 60_000);
       expect(row.created_at.getTime()).toBeLessThanOrEqual(after + 60_000);
+      expect(row.box_level).toBe(1);
+      expect(row.next_review_at.getTime()).toBe(row.created_at.getTime());
     }
 
     const marker = await pool.query<{ key: string }>(
@@ -49,7 +57,11 @@ describe('seedStarterPack', () => {
 
   it('counts only words it actually inserts when a starter word already exists', async () => {
     const entries = readStarterPack();
-    await pool.query('INSERT INTO word_patterns (word) VALUES ($1)', [entries[0]?.word]);
+    await pool.query(
+      `INSERT INTO word_patterns (word, created_at, box_level, next_review_at)
+       VALUES ($1, now(), 1, now())`,
+      [entries[0]?.word],
+    );
 
     const result = await seedStarterPack(pool, entries);
 

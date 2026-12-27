@@ -1,9 +1,12 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 
 interface SavedPattern {
   word: string;
   clueNote: string | null;
   tag: string | null;
+  boxLevel: number;
+  nextReviewAt: string;
+  createdAt: string;
 }
 
 function apiUrl(page: Page, path: string) {
@@ -15,6 +18,35 @@ async function getDeck(page: Page): Promise<SavedPattern[]> {
   expect(response.status()).toBe(200);
   const body = (await response.json()) as { patterns: SavedPattern[] };
   return body.patterns;
+}
+
+// Restoring a snapshot recreates words, which drops ids, attempts and schedules. The suite runs
+// after `npm run test:e2e` resets the test branch; refuse to replace a deck that already has
+// attempt history or progressed Box Levels so a direct `playwright test` run cannot destroy it.
+async function assertDeckHasNoHistory(page: Page) {
+  const statsResponse = await page.request.get(apiUrl(page, '/api/stats'));
+  expect(statsResponse.status()).toBe(200);
+  const stats = (await statsResponse.json()) as { byLength: unknown[] };
+  if (stats.byLength.length > 0) {
+    throw new Error(
+      'Deck has attempt history. Run `npm run test:e2e` so TEST_DATABASE_URL is reset first.',
+    );
+  }
+  for (const pattern of await getDeck(page)) {
+    if (pattern.boxLevel !== 1 || pattern.nextReviewAt !== pattern.createdAt) {
+      throw new Error(
+        'Deck has a progressed review schedule. Run `npm run test:e2e` so TEST_DATABASE_URL is reset first.',
+      );
+    }
+  }
+}
+
+async function failWithInternalError(route: Route) {
+  await route.fulfill({
+    status: 500,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'internal_error', message: 'Simulated failure.' } }),
+  });
 }
 
 async function clearDeck(page: Page) {
@@ -108,6 +140,7 @@ test('Practice tops up a short deck, loses the temporary session on reload, and 
 }) => {
   await page.goto('/#practice');
   const snapshot = await getDeck(page);
+  await assertDeckHasNoHistory(page);
 
   try {
     await clearDeck(page);
@@ -120,6 +153,9 @@ test('Practice tops up a short deck, loses the temporary session on reload, and 
     });
 
     await page.reload();
+    await expect(page.getByRole('button', { name: 'Start Practice Drill' })).toBeEnabled();
+    await page.getByRole('radio', { name: 'Free Practice' }).check();
+    requests.length = 0;
     await page.getByRole('button', { name: 'Start Practice Drill' }).click();
     await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
     expect(requests).toEqual([
@@ -140,6 +176,7 @@ test('Practice tops up a short deck, loses the temporary session on reload, and 
 test('Practice records five answers, summarizes, can restart, and returns to the Deck', async ({ page }) => {
   await page.goto('/#practice');
   const snapshot = await getDeck(page);
+  await assertDeckHasNoHistory(page);
   const words = ['QX', 'QXZ', 'QXZA', 'QXZAB', 'QXZABC'];
   const wordsByLength = new Map(words.map((word) => [word.length, word]));
 
@@ -154,6 +191,9 @@ test('Practice records five answers, summarizes, can restart, and returns to the
     });
 
     await page.reload();
+    await expect(page.getByRole('button', { name: 'Start Practice Drill' })).toBeEnabled();
+    await page.getByRole('radio', { name: 'Free Practice' }).check();
+    requests.length = 0;
     await page.getByRole('button', { name: 'Start Practice Drill' }).click();
     await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
     expect(requests).toEqual(['GET /api/patterns']);
@@ -181,6 +221,8 @@ test('Practice records five answers, summarizes, can restart, and returns to the
     await expect(page.getByRole('listitem')).toHaveCount(5);
 
     await page.getByRole('link', { name: 'Practice' }).click();
+    await expect(page.getByRole('button', { name: 'Start Practice Drill' })).toBeEnabled();
+    await page.getByRole('radio', { name: 'Free Practice' }).check();
     await page.getByRole('button', { name: 'Start Practice Drill' }).click();
     await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
     await answerFiveQuestions(page, wordsByLength);
@@ -193,6 +235,63 @@ test('Practice records five answers, summarizes, can restart, and returns to the
     expect(requests.filter((request) => request === 'POST /api/drill/top-up')).toHaveLength(0);
     await page.getByRole('link', { name: 'Leave drill' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Deck' })).toBeVisible();
+  } finally {
+    await restoreDeck(page, snapshot);
+  }
+});
+
+test('Free Practice preparation failures show alerts and Retry restarts from the deck', async ({
+  page,
+}) => {
+  await page.goto('/#practice');
+  const snapshot = await getDeck(page);
+  await assertDeckHasNoHistory(page);
+
+  try {
+    await clearDeck(page);
+    await page.reload();
+    await expect(page.getByRole('radio', { name: 'Free Practice' })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'Due Queue' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Start Practice Drill' })).toBeEnabled();
+
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith('/api/')) {
+        requests.push(`${request.method()} ${url.pathname}`);
+      }
+    });
+
+    await page.route('**/api/patterns', failWithInternalError);
+    requests.length = 0;
+    await page.getByRole('button', { name: 'Start Practice Drill' }).click();
+    const deckAlert = page.getByRole('alert').filter({ hasText: 'Could not load the deck.' });
+    await expect(deckAlert).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Question/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Start Practice Drill' })).toBeVisible();
+    expect(requests).toEqual(['GET /api/patterns']);
+    await page.unroute('**/api/patterns');
+
+    await page.route('**/api/drill/top-up', failWithInternalError);
+    requests.length = 0;
+    await deckAlert.getByRole('button', { name: 'Retry' }).click();
+    const topUpAlert = page.getByRole('alert').filter({
+      hasText: 'Could not add Starter Pack words.',
+    });
+    await expect(topUpAlert).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Question/ })).toHaveCount(0);
+    expect(requests).toEqual(['GET /api/patterns', 'POST /api/drill/top-up']);
+    await page.unroute('**/api/drill/top-up');
+
+    requests.length = 0;
+    await topUpAlert.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByRole('heading', { name: 'Question 1 of 5' })).toBeVisible();
+    expect(requests).toEqual([
+      'GET /api/patterns',
+      'POST /api/drill/top-up',
+      'GET /api/patterns',
+    ]);
+    await expect(page.getByRole('alert')).toHaveCount(0);
   } finally {
     await restoreDeck(page, snapshot);
   }

@@ -1,3 +1,4 @@
+import { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { createPool } from '../db/pool.ts';
 import { getTestDatabaseUrl, useTestDatabase } from '../test/db.ts';
@@ -280,6 +281,345 @@ describe('Postgres attempts', () => {
       expect(repeat?.attempt.prompt).toBe('S _ A _ E');
     } finally {
       await secondPool.end();
+    }
+  });
+
+  it('advances the Box Level and nextReviewAt by exact 24-hour steps on solved attempts', async () => {
+    const delayHours: Record<number, number> = { 1: 24, 2: 72, 3: 168, 4: 336, 5: 720 };
+    const words = ['SLATE', 'STALE', 'LEAST', 'STEAL', 'TALES'];
+
+    for (let previousBox = 1; previousBox <= 5; previousBox += 1) {
+      const pattern = await createPattern(words[previousBox - 1]);
+      await pool.query('UPDATE word_patterns SET box_level = $1 WHERE id = $2', [
+        previousBox,
+        pattern.id,
+      ]);
+
+      const result = await attempts.createAttempt({
+        attemptId: `attempt-box-${previousBox}`,
+        patternId: pattern.id,
+        solved: true,
+        solveTimeMs: 321,
+        mode: 'mask',
+        prompt: 'S _ A _ E',
+      });
+
+      expect(result?.created).toBe(true);
+      if (!result) throw new Error('Expected the attempt to be created.');
+      const expectedBox = Math.min(5, previousBox + 1);
+      const expectedNextReviewAt = new Date(
+        Date.parse(result.attempt.createdAt) + delayHours[previousBox] * 60 * 60 * 1000,
+      ).toISOString();
+
+      const row = await pool.query<{ box_level: number; next_review_at: Date }>(
+        'SELECT box_level, next_review_at FROM word_patterns WHERE id = $1',
+        [pattern.id],
+      );
+      expect(row.rows[0]?.box_level).toBe(expectedBox);
+      expect(row.rows[0]?.next_review_at.toISOString()).toBe(expectedNextReviewAt);
+      const saved = (await patterns.listPatterns()).find(({ id }) => id === pattern.id);
+      expect(saved).toMatchObject({
+        boxLevel: expectedBox,
+        nextReviewAt: expectedNextReviewAt,
+      });
+    }
+  });
+
+  it('resets any Box Level to 1 due immediately on unsolved attempts', async () => {
+    const words = ['SLATE', 'STALE', 'LEAST', 'STEAL', 'TALES'];
+
+    for (let previousBox = 1; previousBox <= 5; previousBox += 1) {
+      const pattern = await createPattern(words[previousBox - 1]);
+      await pool.query('UPDATE word_patterns SET box_level = $1 WHERE id = $2', [
+        previousBox,
+        pattern.id,
+      ]);
+
+      const result = await attempts.createAttempt({
+        attemptId: `attempt-unsolved-${previousBox}`,
+        patternId: pattern.id,
+        solved: false,
+        solveTimeMs: 42,
+        mode: 'anagram',
+        prompt: 'E T A L S',
+      });
+
+      expect(result?.created).toBe(true);
+      if (!result) throw new Error('Expected the attempt to be created.');
+      const saved = (await patterns.listPatterns()).find(({ id }) => id === pattern.id);
+      expect(saved).toMatchObject({
+        boxLevel: 1,
+        nextReviewAt: result.attempt.createdAt,
+      });
+    }
+  });
+
+  it('does not let solveTimeMs affect the schedule', async () => {
+    const slow = await createPattern('SLATE');
+    const fast = await createPattern('STALE');
+
+    const slowResult = await attempts.createAttempt({
+      attemptId: 'attempt-slow',
+      patternId: slow.id,
+      solved: true,
+      solveTimeMs: 600000,
+      mode: 'mask',
+      prompt: 'S _ A _ E',
+    });
+    const fastResult = await attempts.createAttempt({
+      attemptId: 'attempt-fast',
+      patternId: fast.id,
+      solved: true,
+      solveTimeMs: 0,
+      mode: 'mask',
+      prompt: 'S _ A _ E',
+    });
+
+    for (const [patternId, result] of [
+      [slow.id, slowResult],
+      [fast.id, fastResult],
+    ] as const) {
+      if (!result) throw new Error('Expected the attempt to be created.');
+      const saved = (await patterns.listPatterns()).find(({ id }) => id === patternId);
+      expect(saved).toMatchObject({
+        boxLevel: 2,
+        nextReviewAt: new Date(
+          Date.parse(result.attempt.createdAt) + 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      });
+    }
+  });
+
+  it('leaves the schedule unchanged for a repeated attemptId or a missing pattern', async () => {
+    const pattern = await createPattern('SLATE');
+    const otherPattern = await createPattern('STALE');
+    const first = await attempts.createAttempt({ ...validInput, patternId: pattern.id });
+    expect(first?.created).toBe(true);
+    const before = await patterns.listPatterns();
+
+    const repeat = await attempts.createAttempt({
+      attemptId: 'attempt-1',
+      patternId: otherPattern.id,
+      solved: false,
+      solveTimeMs: 10,
+      mode: 'anagram',
+      prompt: 'E T A L S',
+    });
+    expect(repeat).toEqual({ attempt: first?.attempt, created: false });
+    expect(await patterns.listPatterns()).toEqual(before);
+
+    await expect(
+      attempts.createAttempt({ ...validInput, attemptId: 'missing-pattern', patternId: 999999 }),
+    ).resolves.toBeNull();
+    await expect(
+      attempts.createAttempt({
+        ...validInput,
+        attemptId: 'huge-pattern',
+        patternId: 2147483648,
+      }),
+    ).resolves.toBeNull();
+    expect(await patterns.listPatterns()).toEqual(before);
+
+    await patterns.deletePattern(String(otherPattern.id));
+    await expect(
+      attempts.createAttempt({
+        ...validInput,
+        attemptId: 'deleted-pattern',
+        patternId: otherPattern.id,
+      }),
+    ).resolves.toBeNull();
+    const remaining = await patterns.listPatterns();
+    expect(remaining).toEqual([before.find(({ id }) => id === pattern.id)]);
+    const count = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM solve_attempts',
+    );
+    expect(count.rows[0]?.count).toBe(1);
+  });
+
+  it('applies two concurrent distinct attempts for the same pattern in sequence', async () => {
+    const pattern = await createPattern('SLATE');
+
+    const results = await Promise.all([
+      attempts.createAttempt({
+        attemptId: 'concurrent-attempt-a',
+        patternId: pattern.id,
+        solved: true,
+        solveTimeMs: 100,
+        mode: 'mask',
+        prompt: 'S _ A _ E',
+      }),
+      attempts.createAttempt({
+        attemptId: 'concurrent-attempt-b',
+        patternId: pattern.id,
+        solved: true,
+        solveTimeMs: 200,
+        mode: 'anagram',
+        prompt: 'E T A L S',
+      }),
+    ]);
+
+    expect(results.map((result) => result?.created)).toEqual([true, true]);
+    const attemptA = results[0]?.attempt;
+    const attemptB = results[1]?.attempt;
+    if (!attemptA || !attemptB) throw new Error('Expected both attempts to be created.');
+
+    const saved = (await patterns.listPatterns()).find(({ id }) => id === pattern.id);
+    expect(saved?.boxLevel).toBe(3);
+    const possibleNextReviewAt = [attemptA, attemptB].map((attempt) =>
+      new Date(Date.parse(attempt.createdAt) + 72 * 60 * 60 * 1000).toISOString(),
+    );
+    expect(possibleNextReviewAt).toContain(saved?.nextReviewAt);
+    const count = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM solve_attempts WHERE pattern_id = $1',
+      [pattern.id],
+    );
+    expect(count.rows[0]?.count).toBe(2);
+  });
+
+  it('persists the review schedule across a closed and reopened pool', async () => {
+    const firstPool = createPool(getTestDatabaseUrl());
+    let patternId = 0;
+    let firstCreatedAt: string | undefined;
+    try {
+      const firstPatterns = createPostgresPatternsRepository(() => firstPool);
+      const firstAttempts = createPostgresAttemptsRepository(() => firstPool);
+      const pattern = await firstPatterns.createPattern({ word: 'SLATE', clueNote: null, tag: null });
+      if (!pattern) throw new Error('Expected the pattern to be created.');
+      patternId = pattern.id;
+      const attempt = await firstAttempts.createAttempt({
+        ...validInput,
+        attemptId: 'attempt-restart-schedule',
+        patternId: pattern.id,
+      });
+      if (!attempt) throw new Error('Expected the attempt to be created.');
+      firstCreatedAt = attempt.attempt.createdAt;
+    } finally {
+      await firstPool.end();
+    }
+    if (!firstCreatedAt) throw new Error('Expected the first attempt to be created.');
+
+    const secondPool = createPool(getTestDatabaseUrl());
+    try {
+      const secondPatterns = createPostgresPatternsRepository(() => secondPool);
+      const secondAttempts = createPostgresAttemptsRepository(() => secondPool);
+      const saved = (await secondPatterns.listPatterns()).find(({ id }) => id === patternId);
+      const expectedFirstNextReviewAt = new Date(
+        Date.parse(firstCreatedAt) + 24 * 60 * 60 * 1000,
+      ).toISOString();
+      expect(saved).toMatchObject({
+        boxLevel: 2,
+        nextReviewAt: expectedFirstNextReviewAt,
+      });
+
+      const repeat = await secondAttempts.createAttempt({
+        ...validInput,
+        attemptId: 'attempt-restart-schedule',
+        patternId: patternId,
+        solved: false,
+      });
+      expect(repeat?.created).toBe(false);
+      expect((await secondPatterns.listPatterns()).find(({ id }) => id === patternId)).toMatchObject({
+        boxLevel: 2,
+        nextReviewAt: expectedFirstNextReviewAt,
+      });
+
+      const second = await secondAttempts.createAttempt({
+        ...validInput,
+        attemptId: 'attempt-restart-second',
+        patternId: patternId,
+      });
+      if (!second) throw new Error('Expected the second attempt to be created.');
+      expect((await secondPatterns.listPatterns()).find(({ id }) => id === patternId)).toMatchObject(
+        {
+          boxLevel: 3,
+          nextReviewAt: new Date(
+            Date.parse(second.attempt.createdAt) + 72 * 60 * 60 * 1000,
+          ).toISOString(),
+        },
+      );
+    } finally {
+      await secondPool.end();
+    }
+  });
+
+  it('rolls back the attempt when the schedule update fails', async () => {
+    const pattern = await createPattern('SLATE');
+    const before = await patterns.listPatterns();
+
+    await pool.query(
+      'ALTER TABLE word_patterns ADD CONSTRAINT test_block_box_advance CHECK (box_level = 1) NOT VALID',
+    );
+    try {
+      await expect(
+        attempts.createAttempt({
+          ...validInput,
+          attemptId: 'attempt-schedule-failure',
+          patternId: pattern.id,
+          solved: true,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await pool.query('ALTER TABLE word_patterns DROP CONSTRAINT IF EXISTS test_block_box_advance');
+    }
+
+    const attemptsCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM solve_attempts',
+    );
+    expect(attemptsCount.rows[0]?.count).toBe(0);
+    expect(await patterns.listPatterns()).toEqual(before);
+  });
+
+  it('uses exact 24-hour arithmetic across a DST transition in a non-UTC session timezone', async () => {
+    const nyPool = new Pool({ connectionString: getTestDatabaseUrl(), max: 1 });
+    const fixedAttemptTime = '2026-03-08T01:30:00-05:00';
+    const expectedNextReviewAt = '2026-03-09T06:30:00.000Z';
+    let fixedDefaultApplied = false;
+    try {
+      await nyPool.query("SET TIME ZONE 'America/New_York'");
+      const timezone = await nyPool.query<{ timezone: string }>(
+        "SELECT current_setting('TimeZone') AS timezone",
+      );
+      expect(timezone.rows[0]?.timezone).toBe('America/New_York');
+
+      // Freeze the attempt timestamp at 01:30 local on the DST start date. A calendar-day
+      // interval would land at 05:30Z (23 hours later); exact 24 hours lands at 06:30Z.
+      await nyPool.query(
+        `ALTER TABLE solve_attempts
+         ALTER COLUMN created_at SET DEFAULT '${fixedAttemptTime}'::timestamptz`,
+      );
+      fixedDefaultApplied = true;
+
+      const nyPatterns = createPostgresPatternsRepository(() => nyPool);
+      const nyAttempts = createPostgresAttemptsRepository(() => nyPool);
+      const pattern = await nyPatterns.createPattern({ word: 'SLATE', clueNote: null, tag: null });
+      if (!pattern) throw new Error('Expected the pattern to be created.');
+
+      const attempt = await nyAttempts.createAttempt({
+        ...validInput,
+        attemptId: 'attempt-new-york-dst',
+        patternId: pattern.id,
+        solved: true,
+      });
+      if (!attempt) throw new Error('Expected the attempt to be created.');
+
+      expect(attempt.attempt.createdAt).toBe('2026-03-08T06:30:00.000Z');
+      const saved = (await nyPatterns.listPatterns()).find(({ id }) => id === pattern.id);
+      expect(saved).toMatchObject({
+        boxLevel: 2,
+        nextReviewAt: expectedNextReviewAt,
+      });
+      const exact = await nyPool.query<{ exact: boolean }>(
+        `SELECT next_review_at = $1::timestamptz + interval '24 hours' AS exact
+         FROM word_patterns
+         WHERE id = $2`,
+        [attempt.attempt.createdAt, pattern.id],
+      );
+      expect(exact.rows[0]?.exact).toBe(true);
+    } finally {
+      if (fixedDefaultApplied) {
+        await nyPool.query('ALTER TABLE solve_attempts ALTER COLUMN created_at SET DEFAULT now()');
+      }
+      await nyPool.end();
     }
   });
 });

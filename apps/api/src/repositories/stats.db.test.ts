@@ -9,9 +9,9 @@ const statsRepository = createPostgresStatsRepository(() => pool);
 
 async function insertPattern(id: number, word: string, tag: string | null) {
   await pool.query(
-    `INSERT INTO word_patterns (id, word, tag)
+    `INSERT INTO word_patterns (id, word, tag, created_at, box_level, next_review_at)
      OVERRIDING SYSTEM VALUE
-     VALUES ($1, $2, $3)`,
+     VALUES ($1, $2, $3, now(), 1, now())`,
     [id, word, tag],
   );
 }

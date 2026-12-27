@@ -29,17 +29,23 @@ function createFailingRepository(): Repository {
     async getStats() {
       throw new Error('database unavailable');
     },
+    async getDueQueue() {
+      throw new Error('database unavailable');
+    },
   };
 }
 
 function pattern(overrides: Partial<WordPattern>): WordPattern {
+  const createdAt = overrides.createdAt ?? '2026-01-01T00:00:00.000Z';
   return {
     id: 1,
     word: 'AT',
     length: 2,
     clueNote: null,
     tag: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
+    createdAt,
+    boxLevel: 1,
+    nextReviewAt: createdAt,
     ...overrides,
   };
 }
@@ -95,6 +101,36 @@ describe('GET /api/patterns', () => {
     ]);
   });
 
+  it('includes boxLevel and nextReviewAt on every saved pattern', async () => {
+    const api = createTestApi({
+      initialPatterns: [
+        pattern({
+          id: 1,
+          word: 'SLATE',
+          length: 5,
+          boxLevel: 3,
+          nextReviewAt: '2026-02-01T00:00:00.000Z',
+        }),
+      ],
+    });
+
+    const response = await request(api).get('/api/patterns');
+
+    expect(response.status).toBe(200);
+    expect(response.body.patterns).toEqual([
+      {
+        id: 1,
+        word: 'SLATE',
+        length: 5,
+        clueNote: null,
+        tag: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        boxLevel: 3,
+        nextReviewAt: '2026-02-01T00:00:00.000Z',
+      },
+    ]);
+  });
+
   it('returns 500 internal_error when the repository fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
@@ -111,18 +147,22 @@ describe('POST /api/patterns', () => {
     const response = await request(createTestApi()).post('/api/patterns').send({ word: 'slate' });
 
     expect(response.status).toBe(201);
-    expect(response.body).toEqual({
-      pattern: {
-        id: 1,
-        word: 'SLATE',
-        length: 5,
-        clueNote: null,
-        tag: null,
-        createdAt: expect.stringMatching(
-          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
-        ),
-      },
+    const created = response.body.pattern;
+    expect(created).toEqual({
+      id: 1,
+      word: 'SLATE',
+      length: 5,
+      clueNote: null,
+      tag: null,
+      createdAt: expect.stringMatching(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      ),
+      boxLevel: 1,
+      nextReviewAt: expect.stringMatching(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      ),
     });
+    expect(created.nextReviewAt).toBe(created.createdAt);
   });
 
   it('trims the clue note and lowercases the tag', async () => {
@@ -155,18 +195,27 @@ describe('POST /api/patterns', () => {
     expect(blank.body.pattern).toMatchObject({ clueNote: null, tag: null });
   });
 
-  it('ignores unknown body fields and a client-supplied id, length and createdAt', async () => {
+  it('ignores unknown body fields and a client-supplied id, length, createdAt, boxLevel and nextReviewAt', async () => {
     const response = await request(createTestApi()).post('/api/patterns').send({
       word: 'slate',
       id: 99,
       length: 99,
       createdAt: '2020-01-01T00:00:00.000Z',
+      boxLevel: 5,
+      nextReviewAt: '2020-01-01T00:00:00.000Z',
       extra: true,
     });
 
     expect(response.status).toBe(201);
-    expect(response.body.pattern).toMatchObject({ id: 1, word: 'SLATE', length: 5 });
+    expect(response.body.pattern).toMatchObject({
+      id: 1,
+      word: 'SLATE',
+      length: 5,
+      boxLevel: 1,
+    });
     expect(response.body.pattern.createdAt).not.toBe('2020-01-01T00:00:00.000Z');
+    expect(response.body.pattern.nextReviewAt).toBe(response.body.pattern.createdAt);
+    expect(response.body.pattern.nextReviewAt).not.toBe('2020-01-01T00:00:00.000Z');
   });
 
   it('accepts words of 2 and 15 letters', async () => {

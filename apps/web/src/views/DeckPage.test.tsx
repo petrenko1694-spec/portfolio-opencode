@@ -7,13 +7,16 @@ function pattern(id: number, word: string, extra: Partial<{
   clueNote: string | null;
   tag: string | null;
 }> = {}) {
+  const createdAt = `2026-12-18T00:00:0${id}.000Z`;
   return {
     id,
     word,
     length: extra.length ?? word.length,
     clueNote: extra.clueNote ?? null,
     tag: extra.tag ?? null,
-    createdAt: `2026-12-18T00:00:0${id}.000Z`,
+    createdAt,
+    boxLevel: 1,
+    nextReviewAt: createdAt,
   };
 }
 

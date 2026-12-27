@@ -42,6 +42,22 @@ export function createApp({ repository, dictionaryWords }: CreateAppOptions): Ex
     }
     next();
   });
+  // Express automatically answers OPTIONS for matched routes and HEAD for GET routes. The
+  // API contract treats every unsupported method as an unknown route, so reject those two
+  // before a router can produce a 200/text response instead of the JSON 404 envelope.
+  app.use('/api', (request, _response, next) => {
+    if (request.method === 'OPTIONS' || request.method === 'HEAD') {
+      next(
+        new AppError(
+          404,
+          'not_found',
+          `Route ${request.method} ${request.originalUrl} not found.`,
+        ),
+      );
+      return;
+    }
+    next();
+  });
   app.use('/api', versionRouter);
   app.use('/api', createSearchRouter(dictionaryWords));
   app.use('/api', createPatternsRouter(repository));

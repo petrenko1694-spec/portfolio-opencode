@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DrillMode, WordPattern } from '../api.ts';
 import {
   buildDrillSession,
+  buildDueQueueSession,
   calculateSolveTimeMs,
   createAnagramPrompt,
   createAttemptInput,
@@ -18,6 +19,8 @@ function pattern(id: number, word: string): WordPattern {
     clueNote: null,
     tag: null,
     createdAt: '2026-12-20T00:00:00.000Z',
+    boxLevel: 1,
+    nextReviewAt: '2026-12-20T00:00:00.000Z',
   };
 }
 
@@ -102,6 +105,62 @@ describe('buildDrillSession', () => {
     expect(questions.map(({ mode }) => mode)).toEqual<DrillMode[]>(['mask', 'mask', 'mask', 'mask', 'mask']);
     for (const question of questions) {
       expect(question.prompt).toMatch(/^(A _|_ A)$/);
+    }
+  });
+});
+
+describe('buildDueQueueSession', () => {
+  it('uses due words first in API order and fills remaining slots with distinct saved words', () => {
+    const due = [pattern(4, 'PLANT'), pattern(2, 'CRANE')];
+    const questions = buildDueQueueSession(due, patterns, () => 0);
+
+    expect(questions.map(({ patternId }) => patternId)).toEqual([4, 2, 1, 3, 5]);
+    expect(new Set(questions.map(({ patternId }) => patternId)).size).toBe(5);
+    for (const question of questions) expectValidPrompt(question);
+  });
+
+  it('selects filler words with the injected RNG without duplicating due words', () => {
+    const due = [pattern(4, 'PLANT')];
+    const questions = buildDueQueueSession(due, patterns, () => 0.999);
+
+    expect(questions.map(({ patternId }) => patternId)).toEqual([4, 6, 1, 2, 3]);
+    expect(new Set(questions.map(({ patternId }) => patternId)).size).toBe(5);
+  });
+
+  it('uses only the first five due words in order when five or more are due', () => {
+    const more = [...patterns, pattern(7, 'GRAPE')];
+    const questions = buildDueQueueSession(more, [], () => 0.999);
+
+    expect(questions.map(({ patternId }) => patternId)).toEqual([1, 2, 3, 4, 5]);
+    for (const question of questions) expectValidPrompt(question);
+  });
+
+  it('returns no session when fewer than five distinct words can be assembled', () => {
+    expect(buildDueQueueSession([pattern(4, 'PLANT')], patterns.slice(0, 4), () => 0)).toEqual([]);
+    expect(buildDueQueueSession([], patterns.slice(0, 4), () => 0)).toEqual([]);
+    expect(buildDueQueueSession([], [], () => 0)).toEqual([]);
+  });
+
+  it('ignores duplicate due entries and fills the gap with a saved word', () => {
+    const due = [pattern(4, 'PLANT'), pattern(4, 'PLANT')];
+    const questions = buildDueQueueSession(due, patterns, () => 0);
+
+    expect(questions.map(({ patternId }) => patternId)).toEqual([4, 1, 2, 3, 5]);
+  });
+
+  it('is bounded with a constant RNG and still builds valid prompts', () => {
+    const repeated = ['AA', 'BB', 'CC', 'DD', 'EE'].map((word, index) => pattern(index + 1, word));
+    let calls = 0;
+    const questions = buildDueQueueSession(repeated, [], () => {
+      calls += 1;
+      return 0.999;
+    });
+
+    expect(questions).toHaveLength(5);
+    expect(calls).toBeLessThan(100);
+    for (const question of questions) {
+      expect(question.mode).toBe('mask');
+      expect(question.prompt).toMatch(/^([A-E] _|_ [A-E])$/);
     }
   });
 });

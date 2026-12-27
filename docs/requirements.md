@@ -333,4 +333,4 @@ A saved `WordPattern` is due when `nextReviewAt <= now` (the server's current UT
 
 ## 7. Open questions
 
-* Are the current 15 Starter Pack entries in `data/seed.json` final, or should they be replaced?
+None. The current 15 Starter Pack entries in `data/seed.json` are final for the MVP.

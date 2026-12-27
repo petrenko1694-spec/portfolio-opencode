@@ -1,17 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { StarterPackWord } from '../repositories/types.ts';
-import { isRecord } from '../validation.ts';
+import { isRecord, validateNewPattern } from '../validation.ts';
 
 export type { StarterPackWord } from '../repositories/types.ts';
-
-function optionalText(value: unknown, field: string): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string') {
-    throw new Error(`Starter Pack field "${field}" must be a string or null.`);
-  }
-  const trimmed = value.trim();
-  return trimmed === '' ? null : trimmed;
-}
 
 export function parseStarterPack(contents: string): StarterPackWord[] {
   const parsed: unknown = JSON.parse(contents);
@@ -20,16 +11,16 @@ export function parseStarterPack(contents: string): StarterPackWord[] {
   }
 
   return parsed.deck.words.map((entry, index) => {
-    if (!isRecord(entry) || typeof entry.word !== 'string') {
-      throw new Error(`Starter Pack entry ${index + 1} must have a string word.`);
+    if (!isRecord(entry)) {
+      throw new Error(`Starter Pack entry ${index + 1} must be an object.`);
     }
-    const clueNote = optionalText(entry.clueNote, 'clueNote');
-    const tag = optionalText(entry.tag, 'tag');
-    return {
-      word: entry.word.trim().toUpperCase(),
-      clueNote,
-      tag: tag === null ? null : tag.toLowerCase(),
-    };
+    const validation = validateNewPattern(entry);
+    if (!validation.ok) {
+      throw new Error(
+        `Starter Pack entry ${index + 1} is invalid (${validation.code}): ${validation.message}`,
+      );
+    }
+    return validation.value;
   });
 }
 
